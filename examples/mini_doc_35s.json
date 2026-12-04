@@ -1,0 +1,475 @@
+{
+  "title": "Sejarah Kertas \u2014 35s Stop-Motion Mini Documentary",
+  "width": 1080,
+  "height": 1920,
+  "fps": 12,
+  "boil_every": 2,
+  "theme": "newsprint-archive",
+  "seed": 105,
+  "show_progress_tape": true,
+  "scenes": [
+    {
+      "id": "sc01_hook",
+      "duration": 3.4,
+      "transition": "cut",
+      "elements": [
+        {
+          "type": "sticker_badge",
+          "x": 0.71,
+          "y": 0.195,
+          "radius": 0.07,
+          "text": "105 M\nARSIP",
+          "bg": "accent_1",
+          "text_color": "#FFFFFF",
+          "angle": 10.0,
+          "start": 0.35,
+          "enter": "pop"
+        },
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.34,
+          "lines": [
+            "SATU LEMBAR",
+            "KERTAS",
+            "UBAH DUNIA"
+          ],
+          "colors": [
+            "paper_light",
+            "accent_2",
+            "accent_1"
+          ],
+          "text_colors": [
+            "ink_primary",
+            "ink_primary",
+            "#FFFFFF"
+          ],
+          "font_size": 0.038,
+          "stagger": 0.22,
+          "angle": -2.0,
+          "tape": true,
+          "start": 0.0,
+          "enter": "drop"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.58,
+          "w": 0.7,
+          "h": 0.21,
+          "kicker": "SEJARAH DUNIA \u2022 35 DETIK",
+          "text": "Satu lembar kertas pernah mengubah arah seluruh peradaban manusia.",
+          "bg": "paper_light",
+          "tape": "corners",
+          "angle": 1.5,
+          "start": 0.75,
+          "enter": "slide_up"
+        }
+      ]
+    },
+    {
+      "id": "sc02_cai_lun",
+      "duration": 3.6,
+      "transition": "paper_swipe_left",
+      "elements": [
+        {
+          "type": "polaroid",
+          "x": 0.44,
+          "y": 0.33,
+          "w": 0.48,
+          "caption": "DINASTI HAN \u2022 105 M",
+          "angle": -2.8,
+          "tape": true,
+          "start": 0.1,
+          "enter": "drop"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.44,
+          "y": 0.61,
+          "w": 0.7,
+          "h": 0.22,
+          "kicker": "PENEMUAN CAI LUN",
+          "text": "Serat kulit murbei, rami, dan jaring tua disaring menjadi lembaran tipis.",
+          "bg": "paper_light",
+          "tape": "top",
+          "angle": 1.4,
+          "start": 0.55,
+          "enter": "slide_up"
+        }
+      ]
+    },
+    {
+      "id": "sc03_light_cheap",
+      "duration": 3.5,
+      "transition": "paper_swipe_up",
+      "elements": [
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.29,
+          "lines": [
+            "RINGAN DARI BAMBU",
+            "MURAH DARI SUTRA"
+          ],
+          "colors": [
+            "accent_2",
+            "paper_light"
+          ],
+          "text_colors": [
+            "ink_primary",
+            "ink_primary"
+          ],
+          "font_size": 0.032,
+          "stagger": 0.24,
+          "angle": 1.8,
+          "start": 0.05,
+          "enter": "slide_left"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.54,
+          "w": 0.7,
+          "h": 0.22,
+          "kicker": "REVOLUSI MEDIA",
+          "text": "Sebelumnya, satu kitab dari bilah bambu butuh gerobak kuda hanya untuk membawanya.",
+          "bg": "paper_alt",
+          "tape": "corners",
+          "angle": -1.6,
+          "start": 0.6,
+          "enter": "pop"
+        },
+        {
+          "type": "highlighter",
+          "x": 0.14,
+          "y": 0.54,
+          "w": 0.52,
+          "h": 0.028,
+          "color": "accent_2",
+          "alpha": 120,
+          "angle": -1.6,
+          "start": 1.15,
+          "enter": "draw"
+        }
+      ]
+    },
+    {
+      "id": "sc04_secret",
+      "duration": 3.7,
+      "transition": "paper_swipe_left",
+      "bg_override": "#17181C",
+      "elements": [
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.3,
+          "lines": [
+            "RAHASIA NEGARA",
+            "600 TAHUN"
+          ],
+          "colors": [
+            "accent_1",
+            "paper_light"
+          ],
+          "text_colors": [
+            "#FFFFFF",
+            "ink_primary"
+          ],
+          "font_size": 0.036,
+          "stagger": 0.25,
+          "angle": -2.2,
+          "tape": true,
+          "start": 0.05,
+          "enter": "drop"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.56,
+          "w": 0.7,
+          "h": 0.21,
+          "kicker": "ARSIP TERKUNCI",
+          "text": "Selama berabad-abad, teknik pengolahan bubur kertas dijaga sangat ketat dari dunia luar.",
+          "bg": "paper_light",
+          "tape": "sides",
+          "angle": 1.5,
+          "start": 0.65,
+          "enter": "slide_up"
+        }
+      ]
+    },
+    {
+      "id": "sc05_samarkand",
+      "duration": 3.6,
+      "transition": "paper_swipe_up",
+      "elements": [
+        {
+          "type": "sticker_badge",
+          "x": 0.71,
+          "y": 0.195,
+          "radius": 0.07,
+          "text": "ABAD\nKE-8",
+          "bg": "accent_3",
+          "text_color": "#FFFFFF",
+          "angle": -8.0,
+          "start": 0.3,
+          "enter": "pop"
+        },
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.33,
+          "lines": [
+            "PABRIK PERTAMA",
+            "DI SAMARKAND"
+          ],
+          "colors": [
+            "paper_light",
+            "accent_3"
+          ],
+          "text_colors": [
+            "ink_primary",
+            "#FFFFFF"
+          ],
+          "font_size": 0.034,
+          "stagger": 0.22,
+          "angle": 1.6,
+          "start": 0.05,
+          "enter": "slide_right"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.57,
+          "w": 0.7,
+          "h": 0.21,
+          "kicker": "JALUR SUTRA",
+          "text": "Dari Samarkand, produksi kertas skala besar lahir menggunakan kincir air sungai.",
+          "bg": "paper_light",
+          "tape": "corners",
+          "angle": -1.4,
+          "start": 0.65,
+          "enter": "slide_up"
+        }
+      ]
+    },
+    {
+      "id": "sc06_baghdad_spain",
+      "duration": 3.6,
+      "transition": "paper_swipe_left",
+      "elements": [
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.27,
+          "lines": [
+            "BAGHDAD \u2022 KAIRO",
+            "ANDALUSIA"
+          ],
+          "colors": [
+            "accent_2",
+            "paper_light"
+          ],
+          "text_colors": [
+            "ink_primary",
+            "ink_primary"
+          ],
+          "font_size": 0.034,
+          "stagger": 0.22,
+          "angle": -1.8,
+          "start": 0.05,
+          "enter": "drop"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.52,
+          "w": 0.7,
+          "h": 0.23,
+          "kicker": "10X LEBIH CEPAT",
+          "text": "Ribuan perpustakaan dan toko buku bermunculan karena harga salinan kitab turun drastis.",
+          "bg": "paper_light",
+          "tape": "top",
+          "angle": 1.7,
+          "start": 0.55,
+          "enter": "slide_up"
+        },
+        {
+          "type": "doodle_underline",
+          "x": 0.16,
+          "y": 0.67,
+          "w": 0.52,
+          "color": "accent_1",
+          "stroke_width": 6,
+          "start": 1.15,
+          "enter": "draw"
+        }
+      ]
+    },
+    {
+      "id": "sc07_gutenberg",
+      "duration": 3.6,
+      "transition": "paper_swipe_up",
+      "bg_override": "#17181C",
+      "elements": [
+        {
+          "type": "polaroid",
+          "x": 0.44,
+          "y": 0.33,
+          "w": 0.48,
+          "caption": "MESIN CETAK \u2022 1440",
+          "angle": 2.6,
+          "tape": true,
+          "start": 0.1,
+          "enter": "drop"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.44,
+          "y": 0.61,
+          "w": 0.7,
+          "h": 0.22,
+          "kicker": "LEDAKAN ILMU",
+          "text": "Gutenberg memadukan kertas dengan huruf logam bergerak; informasi tak terbendung lagi.",
+          "bg": "paper_light",
+          "tape": "corners",
+          "angle": -1.5,
+          "start": 0.55,
+          "enter": "slide_up"
+        }
+      ]
+    },
+    {
+      "id": "sc08_pocket",
+      "duration": 3.6,
+      "transition": "paper_swipe_left",
+      "elements": [
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.3,
+          "lines": [
+            "ILMU MILIK",
+            "SEMUA ORANG"
+          ],
+          "colors": [
+            "accent_1",
+            "paper_light"
+          ],
+          "text_colors": [
+            "#FFFFFF",
+            "ink_primary"
+          ],
+          "font_size": 0.036,
+          "stagger": 0.22,
+          "angle": 1.5,
+          "start": 0.05,
+          "enter": "slide_left"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.56,
+          "w": 0.7,
+          "h": 0.21,
+          "kicker": "DEMOKRATISASI",
+          "text": "Gagasan yang dulunya tersimpan di istana kini bisa dibawa pulang di saku siapa saja.",
+          "bg": "paper_alt",
+          "tape": "top",
+          "angle": -1.6,
+          "start": 0.6,
+          "enter": "slide_up"
+        }
+      ]
+    },
+    {
+      "id": "sc09_digital_era",
+      "duration": 3.4,
+      "transition": "paper_swipe_up",
+      "elements": [
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.3,
+          "lines": [
+            "ERA DIGITAL",
+            "TEKSTUR FISIK"
+          ],
+          "colors": [
+            "paper_light",
+            "accent_2"
+          ],
+          "text_colors": [
+            "ink_primary",
+            "ink_primary"
+          ],
+          "font_size": 0.035,
+          "stagger": 0.22,
+          "angle": -1.9,
+          "tape": true,
+          "start": 0.05,
+          "enter": "drop"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.56,
+          "w": 0.7,
+          "h": 0.21,
+          "kicker": "PSIKOLOGI VISUAL",
+          "text": "Bahkan di layar kaca, mata kita tetap berhenti lebih lama saat melihat serat organik.",
+          "bg": "paper_light",
+          "tape": "corners",
+          "angle": 1.4,
+          "start": 0.55,
+          "enter": "slide_up"
+        }
+      ]
+    },
+    {
+      "id": "sc10_closing",
+      "duration": 3.0,
+      "transition": "paper_swipe_left",
+      "bg_override": "#17181C",
+      "elements": [
+        {
+          "type": "headline_strip",
+          "x": 0.43,
+          "y": 0.36,
+          "lines": [
+            "CERITA TERASA",
+            "PALING HIDUP"
+          ],
+          "colors": [
+            "accent_2",
+            "accent_1"
+          ],
+          "text_colors": [
+            "ink_primary",
+            "#FFFFFF"
+          ],
+          "font_size": 0.038,
+          "stagger": 0.22,
+          "angle": -1.5,
+          "start": 0.05,
+          "enter": "drop"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.43,
+          "y": 0.59,
+          "w": 0.7,
+          "h": 0.18,
+          "kicker": "PAPERCUT STUDIO",
+          "text": "Saat visualnya seolah bisa kita sentuh langsung dengan tangan.",
+          "bg": "paper_light",
+          "tape": "top",
+          "angle": 1.4,
+          "start": 0.5,
+          "enter": "pop"
+        }
+      ]
+    }
+  ]
+}

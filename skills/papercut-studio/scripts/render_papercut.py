@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""
+render_papercut.py (v1.0.3): Bounded-memory multi-core CLI renderer for Papercut Studio.
+Supports:
+- .mp4 export via zero-temp-file FFmpeg rawvideo pipe with --audio-fit (pad|trim|shortest)
+- Compact .gif animated export using shared adaptive palette quantization (no FFmpeg required)
+- .png single poster frame export (--frame <seconds>)
+- PNG frame sequence export (--out frames_dir/)
+- --workers N bounded-memory parallel multi-core rendering across CPU cores
+- --proxy 0.5 for fast low-RAM iteration on CPU-only laptops
+- --cue-sheet cues.json for staggered paper-crinkle/shutter SFX spotting
+- --doctor environment check
+"""
+
+import argparse
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from PIL import Image
+
+from papercut_engine import PapercutRenderer
+from validate_storyboard import validate_storyboard
+
+_WORKER_RENDERER: PapercutRenderer | None = None
+_WORKER_SAFEZONE: bool = False
+
+
+def _init_worker(storyboard: dict, storyboard_dir_str: str, proxy_scale: float, show_safezone: bool):
+    global _WORKER_RENDERER, _WORKER_SAFEZONE
+    _WORKER_RENDERER = PapercutRenderer(storyboard, storyboard_dir=Path(storyboard_dir_str), proxy_scale=proxy_scale)
+    _WORKER_SAFEZONE = show_safezone
+
+
+def _render_chunk_bytes(frame_indices: list[int]) -> list[tuple[int, bytes]]:
+    assert _WORKER_RENDERER is not None
+    out = []
+    for idx in frame_indices:
+        img = _WORKER_RENDERER.render_frame(idx, show_safezone=_WORKER_SAFEZONE)
+        out.append((idx, img.tobytes()))
+    return out
+
+
+def build_scene_aligned_chunks(renderer: PapercutRenderer, workers: int, max_chunk_frames: int | None = None) -> list[list[int]]:
+    """
+    Partition frames contiguously along scene boundaries while capping IPC memory
+    per chunk (<= 6 frames at 1080p ~36 MB/chunk, <= 16 frames at proxy resolution).
+    """
+    if max_chunk_frames is None:
+        frame_bytes = renderer.width * renderer.height * 3
+        max_chunk_frames = max(4, min(16, int((38 * 1024 * 1024) // max(1, frame_bytes))))
+
+    total = renderer.total_frames
+    scene_buckets: list[list[int]] = [[] for _ in range(len(renderer.scene_timings))]
+    for fidx in range(total):
+        t = min(renderer.total_duration - 1e-6, max(0.0, fidx / renderer.fps))
+        s_idx = len(renderer.scene_timings) - 1
+        for i, (s_start, s_end, _) in enumerate(renderer.scene_timings):
+            if s_start <= t < s_end:
+                s_idx = i
+                break
+        scene_buckets[s_idx].append(fidx)
+
+    chunks: list[list[int]] = []
+    target_cap = max_chunk_frames
+    if len(scene_buckets) < workers and total > workers * 4:
+        target_cap = max(4, min(max_chunk_frames, (total + workers - 1) // workers))
+
+    for bucket in scene_buckets:
+        if not bucket:
+            continue
+        for start in range(0, len(bucket), target_cap):
+            chunks.append(bucket[start:start + target_cap])
+    return chunks
+
+
+def iter_rendered_frames_bytes(
+    storyboard: dict,
+    storyboard_dir: Path,
+    proxy_scale: float,
+    show_safezone: bool,
+    workers: int,
+    renderer: PapercutRenderer,
+):
+    """
+    Yield (frame_idx, rgb24_bytes) in strict frame order using 1 or N CPU worker processes.
+    Uses scene-aligned contiguous chunks and a tight in-flight window (n_workers chunks)
+    so peak RAM stays strictly bounded even on constrained VMs and 1080x1920 renders.
+    """
+    total = renderer.total_frames
+    if workers <= 1 or total < 16:
+        for i in range(total):
+            yield i, renderer.render_frame(i, show_safezone=show_safezone).tobytes()
+        return
+
+    chunks = build_scene_aligned_chunks(renderer, workers=workers)
+    n_workers = min(workers, len(chunks))
+    if n_workers <= 1:
+        for i in range(total):
+            yield i, renderer.render_frame(i, show_safezone=show_safezone).tobytes()
+        return
+
+    max_in_flight = n_workers
+
+    with ProcessPoolExecutor(
+        max_workers=n_workers,
+        initializer=_init_worker,
+        initargs=(storyboard, str(storyboard_dir), proxy_scale, show_safezone),
+    ) as pool:
+        pending = deque()
+        chunk_iter = iter(chunks)
+
+        for _ in range(min(max_in_flight, len(chunks))):
+            pending.append(pool.submit(_render_chunk_bytes, next(chunk_iter)))
+
+        while pending:
+            fut = pending.popleft()
+            chunk_result = fut.result()
+            try:
+                nxt_chunk = next(chunk_iter)
+                pending.append(pool.submit(_render_chunk_bytes, nxt_chunk))
+            except StopIteration:
+                pass
+            for idx, raw_bytes in chunk_result:
+                yield idx, raw_bytes
+
+
+def run_doctor() -> dict:
+    try:
+        import PIL
+        pil_ver = PIL.__version__
+    except ImportError:
+        pil_ver = None
+
+    ffmpeg = shutil.which("ffmpeg")
+    return {
+        "version": "1.0.3",
+        "python": sys.version.split()[0],
+        "cpu_cores": os.cpu_count() or 1,
+        "pillow": pil_ver or "missing (required: `pip install Pillow`)",
+        "ffmpeg": ffmpeg or "missing (optional: required for .mp4 export; .gif and .png work without FFmpeg)",
+        "ready_for_gif_and_png": pil_ver is not None,
+        "ready_for_mp4": bool(pil_ver and ffmpeg),
+    }
+
+
+def build_ffmpeg_pipe_cmd(
+    width: int,
+    height: int,
+    fps: int,
+    out_path: Path,
+    duration_s: float | None = None,
+    audio_path: Path | None = None,
+    audio_fit: str = "pad",
+    crf: int = 18,
+) -> list[str]:
+    """Build FFmpeg rawvideo pipe command with safe audio duration handling."""
+    cmd = [
+        "ffmpeg", "-y",
+        "-f", "rawvideo",
+        "-vcodec", "rawvideo",
+        "-pix_fmt", "rgb24",
+        "-s", f"{width}x{height}",
+        "-r", str(fps),
+        "-i", "-",
+    ]
+    if audio_path is not None:
+        cmd.extend(["-i", str(audio_path)])
+
+    cmd.extend([
+        "-c:v", "libx264",
+        "-preset", "medium",
+        "-crf", str(crf),
+        "-pix_fmt", "yuv420p",
+    ])
+
+    if audio_path is not None:
+        if audio_fit == "pad":
+            cmd.extend(["-af", "apad", "-c:a", "aac", "-b:a", "192k"])
+            if duration_s is not None and duration_s > 0:
+                cmd.extend(["-t", f"{duration_s:.3f}"])
+            else:
+                cmd.append("-shortest")
+        elif audio_fit == "trim":
+            cmd.extend(["-c:a", "aac", "-b:a", "192k"])
+            if duration_s is not None and duration_s > 0:
+                cmd.extend(["-t", f"{duration_s:.3f}"])
+        else:
+            cmd.extend(["-c:a", "aac", "-b:a", "192k", "-shortest"])
+
+    cmd.extend(["-movflags", "+faststart", str(out_path)])
+    return cmd
+
+
+def save_compact_gif(frames: list[Image.Image], out_path: Path, fps: int, colors: int = 64, dither: bool = False):
+    """Save a crisp, compact animated GIF using a shared adaptive palette across key frames."""
+    if not frames:
+        raise ValueError("Cannot save GIF with zero frames.")
+    colors = max(16, min(256, int(colors)))
+    n = len(frames)
+    sample_indices = sorted({min(n - 1, int(round(i * (n - 1) / max(1, min(3, n - 1))))) for i in range(min(4, n))})
+    w, h = frames[0].size
+    atlas = Image.new("RGB", (w * len(sample_indices), h))
+    for k, idx in enumerate(sample_indices):
+        atlas.paste(frames[idx], (k * w, 0))
+    shared_palette = atlas.quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
+
+    dither_mode = Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE
+    p_frames = [fr.quantize(palette=shared_palette, dither=dither_mode) for fr in frames]
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    frame_ms = max(20, int(round(1000 / max(1, fps))))
+    p_frames[0].save(
+        out_path,
+        save_all=True,
+        append_images=p_frames[1:],
+        duration=frame_ms,
+        loop=0,
+        optimize=True,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Render a Papercut Studio stop-motion paper collage video.")
+    parser.add_argument("storyboard", nargs="?", help="Path to storyboard JSON file")
+    parser.add_argument("--out", "-o", help="Output path: .mp4, .gif, .png (with --frame), or directory for PNG sequence")
+    parser.add_argument("--proxy", type=float, default=1.0, help="Resolution scale factor, e.g., 0.5 for fast preview (default: 1.0)")
+    parser.add_argument("--workers", "-j", type=int, default=1, help="Number of parallel CPU worker processes (default: 1; try 2-4 for long videos)")
+    parser.add_argument("--frame", type=float, default=None, help="Render a single frame at timestamp (seconds) as PNG")
+    parser.add_argument("--audio", help="Optional audio file (.mp3/.wav/.aac) to mux into .mp4 output")
+    parser.add_argument("--audio-fit", choices=["pad", "trim", "shortest"], default="pad",
+                        help="How to align audio duration to video length: pad (default), trim, or shortest")
+    parser.add_argument("--gif-colors", type=int, default=64, help="Shared palette size for compact .gif export (16-256, default: 64)")
+    parser.add_argument("--gif-dither", action="store_true", help="Enable Floyd-Steinberg dithering for .gif export (larger files)")
+    parser.add_argument("--crf", type=int, default=18, help="FFmpeg H.264 CRF quality (default: 18)")
+    parser.add_argument("--show-safezone", action="store_true", help="Overlay safe-zone / canvas-bounds guide")
+    parser.add_argument("--cue-sheet", metavar="OUT_JSON", help="Export timestamped SFX spotting cue sheet JSON")
+    parser.add_argument("--skip-validate", action="store_true", help="Skip pre-render validation checks")
+    parser.add_argument("--doctor", action="store_true", help="Check local dependencies (Python, Pillow, FFmpeg)")
+    args = parser.parse_args()
+
+    if args.doctor:
+        info = run_doctor()
+        print("# Papercut Studio Doctor")
+        for k, v in info.items():
+            print(f"- **{k}**: {v}")
+        return
+
+    if not args.storyboard or not args.out:
+        parser.error("Provide <storyboard.json> and --out <output.mp4|.gif|.png|dir> (or run --doctor).")
+
+    sb_path = Path(args.storyboard)
+    if not sb_path.exists():
+        print(f"Error: Storyboard not found: {sb_path}", file=sys.stderr)
+        sys.exit(2)
+
+    storyboard = json.loads(sb_path.read_text(encoding="utf-8"))
+
+    if not args.skip_validate:
+        val = validate_storyboard(storyboard, storyboard_dir=sb_path.parent)
+        if not val["valid"]:
+            print("Storyboard validation failed with errors:", file=sys.stderr)
+            for e in val["errors"]:
+                print(f" - [{e['rule']}] {e['detail']}", file=sys.stderr)
+            sys.exit(1)
+        if val["warnings"]:
+            print(f"Validation warnings ({len(val['warnings'])}):")
+            for w in val["warnings"]:
+                print(f" - [WARN] {w['rule']}: {w['detail']}")
+
+    t0 = time.time()
+    renderer = PapercutRenderer(storyboard, storyboard_dir=sb_path.parent, proxy_scale=args.proxy)
+    out_path = Path(args.out)
+    workers = max(1, int(args.workers))
+
+    if args.cue_sheet:
+        cs_path = Path(args.cue_sheet)
+        cs_path.parent.mkdir(parents=True, exist_ok=True)
+        cues = renderer.export_cue_sheet()
+        cs_path.write_text(json.dumps({"fps": renderer.fps, "duration_s": renderer.total_duration, "cues": cues}, indent=2), encoding="utf-8")
+        print(f"SFX cue sheet exported ({len(cues)} cues): {cs_path}")
+
+    if args.frame is not None or out_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+        ts = args.frame if args.frame is not None else min(1.0, renderer.total_duration * 0.5)
+        fidx = max(0, min(renderer.total_frames - 1, int(round(ts * renderer.fps))))
+        img = renderer.render_frame(fidx, show_safezone=args.show_safezone)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out_path)
+        print(f"Rendered frame #{fidx} (t={ts:.2f}s) -> {out_path} ({renderer.width}x{renderer.height}) in {time.time() - t0:.2f}s")
+        return
+
+    if out_path.suffix.lower() == ".gif":
+        frames = [
+            Image.frombytes("RGB", (renderer.width, renderer.height), raw)
+            for _, raw in iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer)
+        ]
+        save_compact_gif(frames, out_path, fps=renderer.fps, colors=args.gif_colors, dither=args.gif_dither)
+        size_kb = out_path.stat().st_size / 1024.0
+        print(f"Rendered compact GIF ({renderer.total_frames} frames @ {renderer.fps}fps, {renderer.width}x{renderer.height}, "
+              f"workers={workers}, {size_kb:.1f} KB) -> {out_path} in {time.time() - t0:.2f}s")
+        return
+
+    if out_path.suffix.lower() in {".mp4", ".mov", ".mkv"}:
+        if not shutil.which("ffmpeg"):
+            print("Error: FFmpeg is not installed on PATH. Install FFmpeg for .mp4 export, or render to .gif / PNG sequence.", file=sys.stderr)
+            sys.exit(2)
+        audio_p = Path(args.audio) if args.audio else None
+        if audio_p and not audio_p.exists():
+            print(f"Error: Audio file not found: {audio_p}", file=sys.stderr)
+            sys.exit(2)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        cmd = build_ffmpeg_pipe_cmd(
+            renderer.width, renderer.height, renderer.fps, out_path,
+            duration_s=renderer.total_duration, audio_path=audio_p, audio_fit=args.audio_fit, crf=args.crf,
+        )
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert proc.stdin is not None
+        try:
+            for _, raw in iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer):
+                proc.stdin.write(raw)
+        finally:
+            proc.stdin.close()
+        stderr_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
+        ret = proc.wait()
+        if ret != 0:
+            print(f"FFmpeg failed (exit {ret}):\n{stderr_out[-800:]}", file=sys.stderr)
+            sys.exit(ret)
+        print(f"Rendered MP4 ({renderer.total_frames} frames @ {renderer.fps}fps, {renderer.width}x{renderer.height}, "
+              f"workers={workers}) -> {out_path} in {time.time() - t0:.2f}s")
+        return
+
+    out_path.mkdir(parents=True, exist_ok=True)
+    for idx, raw in iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer):
+        Image.frombytes("RGB", (renderer.width, renderer.height), raw).save(out_path / f"frame_{idx:05d}.png")
+    print(f"Rendered {renderer.total_frames} PNG frames (workers={workers}) -> {out_path}/ ({renderer.width}x{renderer.height}) in {time.time() - t0:.2f}s")
+
+
+if __name__ == "__main__":
+    main()

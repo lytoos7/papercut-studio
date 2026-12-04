@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0.3",
+  "themes": {
+    "kraft-zine": {
+      "label": "Kraft Desk & Risograph Zine",
+      "bg_color": "#D8C3A5",
+      "grain_strength": 16,
+      "dot_grid_color": "#B9A07E",
+      "ink_primary": "#1A1817",
+      "ink_secondary": "#3D352E",
+      "paper_light": "#F7F1E3",
+      "paper_alt": "#EFE4CE",
+      "accent_1": "#D94126",
+      "accent_2": "#EAB308",
+      "accent_3": "#1D4ED8",
+      "tape_color": "#F3E8C8",
+      "shadow_alpha": 88
+    },
+    "cream-editorial": {
+      "label": "Warm Archival Editorial",
+      "bg_color": "#F4EFE6",
+      "grain_strength": 12,
+      "dot_grid_color": "#DDD5C7",
+      "ink_primary": "#161618",
+      "ink_secondary": "#4B4842",
+      "paper_light": "#FFFDF9",
+      "paper_alt": "#EAE2D3",
+      "accent_1": "#C83E2B",
+      "accent_2": "#2563EB",
+      "accent_3": "#0F766E",
+      "tape_color": "#E6D9B8",
+      "shadow_alpha": 72
+    },
+    "dark-risograph": {
+      "label": "Midnight Risograph Poster",
+      "bg_color": "#17181C",
+      "grain_strength": 15,
+      "dot_grid_color": "#282B33",
+      "ink_primary": "#141416",
+      "ink_secondary": "#2E2F36",
+      "paper_light": "#F5EFE6",
+      "paper_alt": "#E5D8C5",
+      "accent_1": "#FF4D3D",
+      "accent_2": "#FACC15",
+      "accent_3": "#38BDF8",
+      "tape_color": "#E8DFC5",
+      "shadow_alpha": 135
+    },
+    "newsprint-archive": {
+      "label": "Vintage Newsprint Cutout",
+      "bg_color": "#DCD9CE",
+      "grain_strength": 18,
+      "dot_grid_color": "#C4C0B3",
+      "ink_primary": "#181818",
+      "ink_secondary": "#404040",
+      "paper_light": "#F4F2EA",
+      "paper_alt": "#E3DFD3",
+      "accent_1": "#B91C1C",
+      "accent_2": "#D97706",
+      "accent_3": "#1E3A8A",
+      "tape_color": "#EBE2C4",
+      "shadow_alpha": 82
+    }
+  }
+}

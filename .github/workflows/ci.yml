@@ -1,0 +1,44 @@
+name: Papercut Studio CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test-validate-and-render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies & FFmpeg
+        run: |
+          pip install -r requirements.txt
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Run Unit Tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Strictly Validate All Example Storyboards
+        run: |
+          python3 skills/papercut-studio/scripts/validate_storyboard.py examples/reel_zine_story.json --strict
+          python3 skills/papercut-studio/scripts/validate_storyboard.py examples/wide_explainer.json --strict
+          python3 skills/papercut-studio/scripts/validate_storyboard.py examples/mini_doc_35s.json --strict
+
+      - name: Render Smoke Tests (PNG, Compact GIF, SRT Pipeline, and MP4 + WAV Audio Mux)
+        run: |
+          mkdir -p out
+          python3 examples/generate_demo_audio.py --storyboard examples/reel_zine_story.json --out out/demo_audio.wav
+          python3 skills/papercut-studio/scripts/render_papercut.py examples/reel_zine_story.json --frame 1.6 --show-safezone --out out/poster.png
+          python3 skills/papercut-studio/scripts/render_papercut.py examples/reel_zine_story.json --proxy 0.35 --workers 2 --out out/preview.gif
+          python3 skills/papercut-studio/scripts/render_papercut.py examples/reel_zine_story.json --proxy 0.5 --workers 2 --audio out/demo_audio.wav --audio-fit pad --cue-sheet out/cues.json --out out/reel_smoke.mp4
+          python3 skills/papercut-studio/scripts/srt_to_storyboard.py examples/mini_doc_35s.srt --out out/generated_35s.json
+          python3 skills/papercut-studio/scripts/validate_storyboard.py out/generated_35s.json --strict
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 out/reel_smoke.mp4

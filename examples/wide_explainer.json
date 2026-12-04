@@ -1,0 +1,66 @@
+{
+  "title": "Papercut Studio \u2014 16:9 Editorial Cutout",
+  "width": 1920,
+  "height": 1080,
+  "fps": 12,
+  "boil_every": 2,
+  "theme": "cream-editorial",
+  "seed": 101,
+  "show_progress_tape": true,
+  "scenes": [
+    {
+      "id": "wide_intro",
+      "duration": 3.0,
+      "transition": "cut",
+      "elements": [
+        {
+          "type": "polaroid",
+          "x": 0.26,
+          "y": 0.52,
+          "w": 0.3,
+          "caption": "FIG. 01 \u2014 ARCHIVAL PRINT",
+          "angle": -3.5,
+          "tape": true,
+          "start": 0.1,
+          "enter": "drop"
+        },
+        {
+          "type": "headline_strip",
+          "x": 0.69,
+          "y": 0.3,
+          "lines": [
+            "STOP-MOTION",
+            "BY CODE"
+          ],
+          "colors": [
+            "accent_1",
+            "ink_primary"
+          ],
+          "text_colors": [
+            "#FFFFFF",
+            "#FFFFFF"
+          ],
+          "font_size": 0.07,
+          "stagger": 0.22,
+          "angle": 1.8,
+          "start": 0.3,
+          "enter": "slide_left"
+        },
+        {
+          "type": "torn_card",
+          "x": 0.69,
+          "y": 0.68,
+          "w": 0.44,
+          "h": 0.32,
+          "kicker": "ZERO CHROMIUM",
+          "text": "Render deterministic paper-cut explainers with Python, Pillow, and FFmpeg.",
+          "bg": "paper_light",
+          "tape": "corners",
+          "angle": -1.4,
+          "start": 0.7,
+          "enter": "slide_up"
+        }
+      ]
+    }
+  ]
+}
