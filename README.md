@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.png" alt="Papercut Studio logo" width="220"></p>
+
 # ✂️ Papercut Studio (`v1.0.3`)
 
 > **Zero-browser procedural stop-motion paper collage & risograph video engine.**  
