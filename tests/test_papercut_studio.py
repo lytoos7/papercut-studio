@@ -257,6 +257,52 @@ class TestRendererParallelCLIAndSRT(unittest.TestCase):
             )
             self.assertTrue(out_png.exists())
 
+    def test_css_color_names_resolve_and_invalid_colors_are_rejected(self):
+        themes = engine.load_themes()
+        theme = themes["kraft-zine"]
+        self.assertEqual(engine.hex_to_rgba("yellow", theme), (255, 255, 0, 255))
+        self.assertEqual(engine.hex_to_rgba("tomato", theme), (255, 99, 71, 255))
+        self.assertEqual(engine.hex_to_rgba("indigo", theme), (75, 0, 130, 255))
+        # Unresolvable colors fall back instead of raising ValueError.
+        self.assertEqual(engine.hex_to_rgba("not-a-color", theme), (26, 24, 23, 255))
+
+        sb = {
+            "width": 1080, "height": 1920, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 2.0, "elements": [
+                {"type": "doodle_underline", "x": 0.16, "y": 0.40, "w": 0.48, "color": "salmon"},
+            ]}]
+        }
+        rep = validator.validate_storyboard(sb)
+        self.assertTrue(rep["valid"], f"CSS color rejected: {rep['errors']}")
+
+        sb["scenes"][0]["elements"][0]["color"] = "not-a-color"
+        rep_bad = validator.validate_storyboard(sb)
+        self.assertFalse(rep_bad["valid"])
+        self.assertIn("invalid-color", {e["rule"] for e in rep_bad["errors"]})
+
+    def test_srt_keeps_numeric_captions_and_preserves_timeline(self):
+        srt = (
+            "1\n00:00:01,500 --> 00:00:03,000\n1945\n\n"
+            "2\n00:00:05,000 --> 00:00:06,000\nTahun kemerdekaan Indonesia\n"
+        )
+        cues = srt_conv.parse_srt(srt)
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[0]["text"], "1945")
+
+        sb = srt_conv.convert_srt_to_storyboard(cues)
+        # Leading silence (1.5s) becomes an intro scene; scene 1 runs until
+        # the next cue starts (5.0s), so total duration matches the SRT end.
+        self.assertEqual(sb["scenes"][0]["id"], "silence_intro")
+        self.assertAlmostEqual(sb["scenes"][0]["duration"], 1.5)
+        self.assertAlmostEqual(sb["scenes"][1]["duration"], 3.5)
+        total = sum(sc["duration"] for sc in sb["scenes"])
+        self.assertAlmostEqual(total, 6.0)
+
+        # Long captions are wrapped without dropping any word.
+        long_text = " ".join(f"word{i}" for i in range(30))
+        lines = srt_conv.split_into_headline_lines(long_text, max_chars_per_line=15)
+        self.assertEqual(" ".join(lines).split(), long_text.upper().split())
+
     def test_srt_to_storyboard_produces_valid_storyboard_for_35s_doc(self):
         for srt_file in ("examples/sample_narration.srt", "examples/mini_doc_35s.srt"):
             cues = srt_conv.parse_srt((ROOT / srt_file).read_text(encoding="utf-8"))

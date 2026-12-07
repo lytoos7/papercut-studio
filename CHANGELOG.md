@@ -5,14 +5,28 @@ All notable changes to `papercut-studio` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **License:** Replaced the MIT license with the Papercut Studio Commercial License (see `LICENSE`) and aligned `pyproject.toml` / `README.md` accordingly.
+- **Agent Skill Commands (`SKILL.md`):** Commands now resolve relative to the skill folder itself and are documented as single-line, cross-platform commands (Windows uses `python`).
+- **FFmpeg Pipe (`render_papercut.py`):** stderr is drained concurrently with `-loglevel error -nostats`, `BrokenPipeError` is handled, and audio inputs are pinned with `-map 0:v:0 -map 1:a:0` so MP3 cover art can no longer hijack stream selection.
+- **`--doctor` (`render_papercut.py`):** No longer crashes when Pillow is missing; it reports the missing dependency instead.
+- **Packaging (`pyproject.toml`):** Added `[build-system]`, module discovery for the four CLI modules, and `papercut-render` / `papercut-validate` / `papercut-srt` entry points so `pip install .` works.
+- **Colors (`papercut_engine.py`, `validate_storyboard.py`):** CSS color keywords (e.g. `yellow`, `tomato`, `indigo`) now resolve in `hex_to_rgba`, unresolvable colors fall back instead of raising `ValueError`, and the validator rejects invalid color values.
+- **Fonts (`papercut_engine.py`):** Corrected the macOS Georgia Bold path to `Supplemental/`, replaced `.ttc` candidates with bold `.ttf` files, removed a non-standard font path, and raised the Pillow floor to `>=10.1.0`.
+- **SRT Conversion (`srt_to_storyboard.py`):** Storyboard timing now preserves the voiceover timeline (leading silence, gaps, overlaps), numeric-only captions are kept, headline wrapping never drops words, and `--theme` is validated against `themes.json`.
+- **Safe Zones:** Landscape title-safe margin is 3% everywhere (code and docs now agree), and doodle elements are included in bounds/safe-zone validation.
+- **GIF Export (`render_papercut.py`):** Full-resolution GIF export streams frames through a disk spool instead of holding every frame in RAM.
+
 ## [1.0.3] - 2026-12-04
 
 ### Fixed
-- **Cross-Font Validation Consistency (`examples/mini_doc_35s.json`, `tests/test_papercut_studio.py`):** Expanded card height headroom in `sc02_cai_lun` and `sc07_gutenberg` (`h: 0.22`) so all example storyboards pass `--strict` validation with zero warnings on wider Ubuntu/GitHub CI system fonts (`DejaVuSerif-Bold.ttf`, `DejaVuSans-Bold.ttf`) as well as `P052-Bold` and `LiberationSerif-Bold`. Added an explicit cross-font regression test in `tests/test_papercut_studio.py`.
+- **Cross-Font Validation Consistency (`examples/mini_doc_35s.json`, `tests/test_papercut_studio.py`):** Expanded card height headroom in `sc02_cai_lun` and `sc07_gutenberg` (`h: 0.22`) so all example storyboards pass `--strict` validation with zero warnings on wider system fonts (`DejaVuSerif-Bold.ttf`, `DejaVuSans-Bold.ttf`) as well as `P052-Bold` and `LiberationSerif-Bold`. Added an explicit cross-font regression test in `tests/test_papercut_studio.py`.
 
 ### Performance
 - **Settled-Scene RGB Frame Cache + Automatic Per-Scene Cache Eviction (`papercut_engine.py`):** Unified background and cutout stop-motion boil to a 3-slot cycle, cached finished settled RGB frames per scene (evicting previous scenes automatically), and drew the progress tape directly onto RGB — cutting settled-frame render cost dramatically while keeping RAM flat on long 35s–60s videos.
-- **Scene-Aligned Low-RAM Worker Chunking (`render_papercut.py`):** Partitioned parallel worker chunks along scene boundaries with a byte-budgeted frame cap (~36 MB/chunk at 1080×1920) so multi-core renders stay fast and memory-safe even on shared/constrained VMs.
+- **Scene-Aligned Low-RAM Worker Chunking (`render_papercut.py`):** Partitioned parallel worker chunks along scene boundaries with a byte-budgeted frame cap (~36 MB/chunk at 1080×1920) so multi-core renders stay fast and memory-safe even on low-memory machines.
 
 ## [1.0.2] - 2026-12-04
 
@@ -30,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Demo Sticker Collision (`examples/reel_zine_story.json`):** Repositioned `sticker_badge` and `headline_strip` in scene 1 so the badge never overlaps the `"VIDEO KOLASE"` headline.
-- **Aspect-Ratio-Aware Validation Output (`validate_storyboard.py`):** Landscape/square (`16:9`) storyboards now validate against a clean 5% title-safe margin and report `"landscape/square canvas bounds"` instead of mislabeling output as `"9:16 safe-zone"`.
+- **Aspect-Ratio-Aware Validation Output (`validate_storyboard.py`):** Landscape/square (`16:9`) storyboards now validate against a clean 3% title-safe margin and report `"landscape/square canvas bounds"` instead of mislabeling output as `"9:16 safe-zone"`.
 
 ## [1.0.1] - 2026-12-04
 

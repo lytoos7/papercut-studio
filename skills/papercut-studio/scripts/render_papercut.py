@@ -12,6 +12,8 @@ Supports:
 - --doctor environment check
 """
 
+from __future__ import annotations
+
 import argparse
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
@@ -20,12 +22,22 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
-from PIL import Image
 
-from papercut_engine import PapercutRenderer
-from validate_storyboard import validate_storyboard
+try:
+    from PIL import Image
+except ImportError:  # Pillow missing: --doctor must still run and report it.
+    Image = None
+
+try:
+    from papercut_engine import PapercutRenderer
+    from validate_storyboard import validate_storyboard
+except ImportError:  # Engine imports Pillow at module level; defer the failure.
+    PapercutRenderer = None
+    validate_storyboard = None
 
 _WORKER_RENDERER: PapercutRenderer | None = None
 _WORKER_SAFEZONE: bool = False
@@ -162,6 +174,8 @@ def build_ffmpeg_pipe_cmd(
     """Build FFmpeg rawvideo pipe command with safe audio duration handling."""
     cmd = [
         "ffmpeg", "-y",
+        "-loglevel", "error",
+        "-nostats",
         "-f", "rawvideo",
         "-vcodec", "rawvideo",
         "-pix_fmt", "rgb24",
@@ -171,6 +185,9 @@ def build_ffmpeg_pipe_cmd(
     ]
     if audio_path is not None:
         cmd.extend(["-i", str(audio_path)])
+        # Pin stream selection so an MP3's embedded cover art (a video
+        # stream) can never be picked up instead of the piped video.
+        cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
 
     cmd.extend([
         "-c:v", "libx264",
@@ -197,32 +214,71 @@ def build_ffmpeg_pipe_cmd(
     return cmd
 
 
-def save_compact_gif(frames: list[Image.Image], out_path: Path, fps: int, colors: int = 64, dither: bool = False):
-    """Save a crisp, compact animated GIF using a shared adaptive palette across key frames."""
-    if not frames:
-        raise ValueError("Cannot save GIF with zero frames.")
+def save_compact_gif(frame_iter, out_path: Path, fps: int, colors: int = 64, dither: bool = False,
+                     size: tuple[int, int] | None = None, total_frames: int | None = None):
+    """Save a compact animated GIF with a shared adaptive palette, streaming frames.
+
+    Accepts an iterator of (frame_idx, rgb24_bytes) as produced by
+    iter_rendered_frames_bytes(). Frames are spooled to a temporary file on
+    disk and quantized one at a time, so peak RAM stays bounded (a handful
+    of palette-sample frames plus one working frame) at any resolution.
+    """
+    if Image is None:
+        raise RuntimeError("Pillow is required for GIF export.")
     colors = max(16, min(256, int(colors)))
-    n = len(frames)
-    sample_indices = sorted({min(n - 1, int(round(i * (n - 1) / max(1, min(3, n - 1))))) for i in range(min(4, n))})
-    w, h = frames[0].size
-    atlas = Image.new("RGB", (w * len(sample_indices), h))
-    for k, idx in enumerate(sample_indices):
-        atlas.paste(frames[idx], (k * w, 0))
-    shared_palette = atlas.quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
 
-    dither_mode = Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE
-    p_frames = [fr.quantize(palette=shared_palette, dither=dither_mode) for fr in frames]
+    if isinstance(frame_iter, list) and frame_iter and hasattr(frame_iter[0], "tobytes"):
+        size = frame_iter[0].size
+        total_frames = len(frame_iter)
+        frame_iter = ((i, fr.tobytes()) for i, fr in enumerate(frame_iter))
+    if size is None:
+        raise ValueError("save_compact_gif requires the frame size when streaming frames.")
+    w, h = size
+    frame_len = w * h * 3
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    frame_ms = max(20, int(round(1000 / max(1, fps))))
-    p_frames[0].save(
-        out_path,
-        save_all=True,
-        append_images=p_frames[1:],
-        duration=frame_ms,
-        loop=0,
-        optimize=True,
-    )
+    if total_frames:
+        sample_indices = {min(total_frames - 1, int(round(i * (total_frames - 1) / max(1, min(3, total_frames - 1)))))
+                          for i in range(min(4, total_frames))}
+    else:
+        sample_indices = set()
+    samples: dict[int, bytes] = {}
+    count = 0
+
+    with tempfile.TemporaryFile() as spool:
+        for idx, raw in frame_iter:
+            if len(raw) != frame_len:
+                raise ValueError(f"Frame {idx} has {len(raw)} bytes, expected {frame_len} for {w}x{h} RGB.")
+            spool.write(raw)
+            if idx in sample_indices or count == 0:
+                samples[idx] = raw
+            count += 1
+        if count == 0:
+            raise ValueError("Cannot save GIF with zero frames.")
+
+        atlas = Image.new("RGB", (w * len(samples), h))
+        for k, idx in enumerate(sorted(samples)):
+            atlas.paste(Image.frombytes("RGB", (w, h), samples[idx]), (k * w, 0))
+        shared_palette = atlas.quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
+        dither_mode = Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE
+
+        def quantized_frames():
+            spool.seek(0)
+            for _ in range(count):
+                raw = spool.read(frame_len)
+                yield Image.frombytes("RGB", (w, h), raw).quantize(palette=shared_palette, dither=dither_mode)
+
+        gen = quantized_frames()
+        first = next(gen)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        frame_ms = max(20, int(round(1000 / max(1, fps))))
+        first.save(
+            out_path,
+            save_all=True,
+            append_images=gen,
+            duration=frame_ms,
+            loop=0,
+            optimize=True,
+        )
 
 
 def main():
@@ -250,6 +306,11 @@ def main():
         for k, v in info.items():
             print(f"- **{k}**: {v}")
         return
+
+    if PapercutRenderer is None or Image is None:
+        print("Error: Pillow is not installed. Run `pip install -r requirements.txt` first, "
+              "then re-run with --doctor to verify your environment.", file=sys.stderr)
+        sys.exit(2)
 
     if not args.storyboard or not args.out:
         parser.error("Provide <storyboard.json> and --out <output.mp4|.gif|.png|dir> (or run --doctor).")
@@ -295,11 +356,11 @@ def main():
         return
 
     if out_path.suffix.lower() == ".gif":
-        frames = [
-            Image.frombytes("RGB", (renderer.width, renderer.height), raw)
-            for _, raw in iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer)
-        ]
-        save_compact_gif(frames, out_path, fps=renderer.fps, colors=args.gif_colors, dither=args.gif_dither)
+        save_compact_gif(
+            iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer),
+            out_path, fps=renderer.fps, colors=args.gif_colors, dither=args.gif_dither,
+            size=(renderer.width, renderer.height), total_frames=renderer.total_frames,
+        )
         size_kb = out_path.stat().st_size / 1024.0
         print(f"Rendered compact GIF ({renderer.total_frames} frames @ {renderer.fps}fps, {renderer.width}x{renderer.height}, "
               f"workers={workers}, {size_kb:.1f} KB) -> {out_path} in {time.time() - t0:.2f}s")
@@ -321,13 +382,34 @@ def main():
         )
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         assert proc.stdin is not None
+        assert proc.stderr is not None
+        stderr_chunks: list[bytes] = []
+
+        def _drain_stderr():
+            # Drain stderr concurrently so FFmpeg can never block on a full
+            # pipe buffer while frames are still being written to stdin.
+            while True:
+                chunk = proc.stderr.read(65536)
+                if not chunk:
+                    break
+                stderr_chunks.append(chunk)
+
+        drain = threading.Thread(target=_drain_stderr, daemon=True)
+        drain.start()
         try:
             for _, raw in iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer):
                 proc.stdin.write(raw)
+        except BrokenPipeError:
+            # FFmpeg exited early; its real error is in the drained stderr.
+            pass
         finally:
-            proc.stdin.close()
-        stderr_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
         ret = proc.wait()
+        drain.join(timeout=10)
+        stderr_out = b"".join(stderr_chunks).decode("utf-8", errors="ignore")
         if ret != 0:
             print(f"FFmpeg failed (exit {ret}):\n{stderr_out[-800:]}", file=sys.stderr)
             sys.exit(ret)

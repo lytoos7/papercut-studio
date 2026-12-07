@@ -1,9 +1,29 @@
+[build-system]
+requires = ["setuptools>=62"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "papercut-studio"
 version = "1.0.3"
-description = "Zero-browser procedural stop-motion paper collage & risograph video engine packaged as an open Agent Skill."
+description = "Zero-browser procedural stop-motion paper collage & risograph video engine packaged as an Agent Skill."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "Proprietary" }
 requires-python = ">=3.10"
-dependencies = ["Pillow>=10.0.0"]
+dependencies = ["Pillow>=10.1.0"]
 keywords = ["agent-skills", "video-generation", "stop-motion", "paper-collage", "risograph", "reels", "shorts", "pillow", "ffmpeg"]
+
+[project.scripts]
+papercut-render = "render_papercut:main"
+papercut-validate = "validate_storyboard:main"
+papercut-srt = "srt_to_storyboard:main"
+
+# The four CLI modules live in the skill's scripts/ folder (they are run
+# in place by agents); map them as top-level modules for `pip install .`.
+[tool.setuptools]
+package-dir = { "" = "skills/papercut-studio/scripts" }
+py-modules = ["papercut_engine", "render_papercut", "validate_storyboard", "srt_to_storyboard"]
+
+# Ship the theme definitions with the install (into <prefix>/papercut-studio/)
+# so an installed copy resolves themes.json like the in-repo layout does.
+[tool.setuptools.data-files]
+"papercut-studio" = ["skills/papercut-studio/references/themes.json"]

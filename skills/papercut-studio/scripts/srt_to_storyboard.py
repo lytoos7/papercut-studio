@@ -30,13 +30,21 @@ def parse_srt(raw: str) -> list[dict]:
         m = re.search(r"(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})", tline)
         if not m:
             continue
-        text = " ".join(re.sub(r"<[^>]+>", "", ln) for ln in lines if ln != tline and not ln.isdigit()).strip()
+        # Caption text is everything after the timing line. Only the SRT
+        # index line (before the timing line) is dropped, so a caption that
+        # is purely numeric (e.g. "1945") is preserved.
+        text_lines = lines[lines.index(tline) + 1:]
+        text = " ".join(re.sub(r"<[^>]+>", "", ln) for ln in text_lines).strip()
         if text:
             cues.append({"start": parse_srt_time(m.group(1)), "end": parse_srt_time(m.group(2)), "text": text})
     return cues
 
 
 def split_into_headline_lines(text: str, max_chars_per_line: int = 15) -> list[str]:
+    """Wrap text into headline lines at the given width, keeping every word.
+
+    Long captions simply produce more lines; words are never dropped.
+    """
     words = text.upper().split()
     lines: list[str] = []
     cur = ""
@@ -49,7 +57,7 @@ def split_into_headline_lines(text: str, max_chars_per_line: int = 15) -> list[s
             cur = cand
     if cur:
         lines.append(cur)
-    return lines[:4]
+    return lines
 
 
 def convert_srt_to_storyboard(
@@ -67,9 +75,28 @@ def convert_srt_to_storyboard(
     transitions = ["cut", "paper_swipe_left", "paper_swipe_up"]
     tilts = [-2.2, 1.8, -1.6, 2.1]
 
+    # Preserve the voiceover timeline exactly: scenes are sequential, so a
+    # leading silence becomes an empty intro scene and each scene lasts
+    # until the next cue starts (never stretched, never extended past its
+    # own end when cues overlap).
+    if cues[0]["start"] > 0.01:
+        scenes.append({
+            "id": "silence_intro",
+            "duration": round(cues[0]["start"], 2),
+            "transition": "cut",
+            "elements": [],
+        })
+
     for idx, cue in enumerate(cues):
-        next_start = cues[idx + 1]["start"] if idx + 1 < len(cues) else cue["end"]
-        dur = max(0.8, round(max(cue["end"], next_start) - cue["start"], 2))
+        if idx + 1 < len(cues):
+            # Scene runs until the next cue starts (filling any gap); when
+            # cues overlap it ends at its own end instead of extending.
+            scene_end = max(cue["end"], cues[idx + 1]["start"])
+        else:
+            scene_end = cue["end"]
+        dur = round(scene_end - cue["start"], 2)
+        if dur < 0.1:
+            dur = 0.1
         words = cue["text"].split()
 
         elements = []
@@ -149,6 +176,16 @@ def main():
     if not srt_path.exists():
         print(f"Error: File not found: {srt_path}", file=sys.stderr)
         sys.exit(2)
+
+    here = Path(__file__).resolve().parent
+    themes_path = here.parent / "references" / "themes.json"
+    if not themes_path.exists():
+        themes_path = Path(sys.prefix) / "papercut-studio" / "themes.json"
+    if themes_path.exists():
+        valid_themes = sorted(json.loads(themes_path.read_text(encoding="utf-8"))["themes"].keys())
+        if args.theme not in valid_themes:
+            print(f"Error: Unknown theme '{args.theme}'. Valid themes: {', '.join(valid_themes)}.", file=sys.stderr)
+            sys.exit(2)
 
     cues = parse_srt(srt_path.read_text(encoding="utf-8-sig", errors="ignore"))
     w, h = (1080, 1920) if args.format == "9:16" else (1920, 1080)

@@ -17,7 +17,19 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-THEMES_PATH = Path(__file__).resolve().parent.parent / "references" / "themes.json"
+def _resolve_themes_path() -> Path:
+    here = Path(__file__).resolve().parent
+    # In-repo / installed-skill layout: scripts/ sits beside references/.
+    repo_layout = here.parent / "references" / "themes.json"
+    if repo_layout.exists():
+        return repo_layout
+    # pip-installed layout: themes.json is installed as a data file
+    # under <sys.prefix>/papercut-studio/ (see pyproject.toml).
+    import sys
+    return Path(sys.prefix) / "papercut-studio" / "themes.json"
+
+
+THEMES_PATH = _resolve_themes_path()
 
 SAFEZONE_9_16 = {"x1": 0.056, "y1": 0.145, "x2": 0.815, "y2": 0.720}
 SAFEZONE_LANDSCAPE = {"x1": 0.03, "y1": 0.03, "x2": 0.97, "y2": 0.97}
@@ -54,8 +66,8 @@ FONT_CANDIDATES = {
         "/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/GoogleSans-Regular.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/Library/Fonts/Arial Bold.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
         "C:/Windows/Fonts/segoeuib.ttf",
     ],
@@ -64,7 +76,7 @@ FONT_CANDIDATES = {
         "/usr/share/fonts/opentype/urw-base35/C059-Bold.otf",
         "/usr/share/fonts/opentype/urw-base35/NimbusRoman-Bold.otf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
-        "/System/Library/Fonts/Georgia Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
         "C:/Windows/Fonts/georgiab.ttf",
         "C:/Windows/Fonts/timesbd.ttf",
     ],
@@ -72,9 +84,64 @@ FONT_CANDIDATES = {
         "/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Bold.otf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
-        "/System/Library/Fonts/Courier.ttc",
+        "/System/Library/Fonts/Supplemental/Courier New Bold.ttf",
         "C:/Windows/Fonts/consolab.ttf",
     ],
+}
+
+# Standard CSS color keywords (CSS Color Level 4), accepted anywhere a
+# storyboard color is expected, in addition to theme keys and #hex strings.
+CSS_COLORS = {
+    "aliceblue": "#F0F8FF", "antiquewhite": "#FAEBD7", "aqua": "#00FFFF",
+    "aquamarine": "#7FFFD4", "azure": "#F0FFFF", "beige": "#F5F5DC",
+    "bisque": "#FFE4C4", "black": "#000000", "blanchedalmond": "#FFEBCD",
+    "blue": "#0000FF", "blueviolet": "#8A2BE2", "brown": "#A52A2A",
+    "burlywood": "#DEB887", "cadetblue": "#5F9EA0", "chartreuse": "#7FFF00",
+    "chocolate": "#D2691E", "coral": "#FF7F50", "cornflowerblue": "#6495ED",
+    "cornsilk": "#FFF8DC", "crimson": "#DC143C", "cyan": "#00FFFF",
+    "darkblue": "#00008B", "darkcyan": "#008B8B", "darkgoldenrod": "#B8860B",
+    "darkgray": "#A9A9A9", "darkgreen": "#006400", "darkgrey": "#A9A9A9",
+    "darkkhaki": "#BDB76B", "darkmagenta": "#8B008B", "darkolivegreen": "#556B2F",
+    "darkorange": "#FF8C00", "darkorchid": "#9932CC", "darkred": "#8B0000",
+    "darksalmon": "#E9967A", "darkseagreen": "#8FBC8F", "darkslateblue": "#483D8B",
+    "darkslategray": "#2F4F4F", "darkslategrey": "#2F4F4F", "darkturquoise": "#00CED1",
+    "darkviolet": "#9400D3", "deeppink": "#FF1493", "deepskyblue": "#00BFFF",
+    "dimgray": "#696969", "dimgrey": "#696969", "dodgerblue": "#1E90FF",
+    "firebrick": "#B22222", "floralwhite": "#FFFAF0", "forestgreen": "#228B22",
+    "fuchsia": "#FF00FF", "gainsboro": "#DCDCDC", "ghostwhite": "#F8F8FF",
+    "gold": "#FFD700", "goldenrod": "#DAA520", "gray": "#808080",
+    "green": "#008000", "greenyellow": "#ADFF2F", "grey": "#808080",
+    "honeydew": "#F0FFF0", "hotpink": "#FF69B4", "indianred": "#CD5C5C",
+    "indigo": "#4B0082", "ivory": "#FFFFF0", "khaki": "#F0E68C",
+    "lavender": "#E6E6FA", "lavenderblush": "#FFF0F5", "lawngreen": "#7CFC00",
+    "lemonchiffon": "#FFFACD", "lightblue": "#ADD8E6", "lightcoral": "#F08080",
+    "lightcyan": "#E0FFFF", "lightgoldenrodyellow": "#FAFAD2", "lightgray": "#D3D3D3",
+    "lightgreen": "#90EE90", "lightgrey": "#D3D3D3", "lightpink": "#FFB6C1",
+    "lightsalmon": "#FFA07A", "lightseagreen": "#20B2AA", "lightskyblue": "#87CEFA",
+    "lightslategray": "#778899", "lightslategrey": "#778899", "lightsteelblue": "#B0C4DE",
+    "lightyellow": "#FFFFE0", "lime": "#00FF00", "limegreen": "#32CD32",
+    "linen": "#FAF0E6", "magenta": "#FF00FF", "maroon": "#800000",
+    "mediumaquamarine": "#66CDAA", "mediumblue": "#0000CD", "mediumorchid": "#BA55D3",
+    "mediumpurple": "#9370DB", "mediumseagreen": "#3CB371", "mediumslateblue": "#7B68EE",
+    "mediumspringgreen": "#00FA9A", "mediumturquoise": "#48D1CC", "mediumvioletred": "#C71585",
+    "midnightblue": "#191970", "mintcream": "#F5FFFA", "mistyrose": "#FFE4E1",
+    "moccasin": "#FFE4B5", "navajowhite": "#FFDEAD", "navy": "#000080",
+    "oldlace": "#FDF5E6", "olive": "#808000", "olivedrab": "#6B8E23",
+    "orange": "#FFA500", "orangered": "#FF4500", "orchid": "#DA70D6",
+    "palegoldenrod": "#EEE8AA", "palegreen": "#98FB98", "paleturquoise": "#AFEEEE",
+    "palevioletred": "#DB7093", "papayawhip": "#FFEFD5", "peachpuff": "#FFDAB9",
+    "peru": "#CD853F", "pink": "#FFC0CB", "plum": "#DDA0DD",
+    "powderblue": "#B0E0E6", "purple": "#800080", "rebeccapurple": "#663399",
+    "red": "#FF0000", "rosybrown": "#BC8F8F", "royalblue": "#4169E1",
+    "saddlebrown": "#8B4513", "salmon": "#FA8072", "sandybrown": "#F4A460",
+    "seagreen": "#2E8B57", "seashell": "#FFF5EE", "sienna": "#A0522D",
+    "silver": "#C0C0C0", "skyblue": "#87CEEB", "slateblue": "#6A5ACD",
+    "slategray": "#708090", "slategrey": "#708090", "snow": "#FFFAFA",
+    "springgreen": "#00FF7F", "steelblue": "#4682B4", "tan": "#D2B48C",
+    "teal": "#008080", "thistle": "#D8BFD8", "tomato": "#FF6347",
+    "turquoise": "#40E0D0", "violet": "#EE82EE", "wheat": "#F5DEB3",
+    "white": "#FFFFFF", "whitesmoke": "#F5F5F5", "yellow": "#FFFF00",
+    "yellowgreen": "#9ACD32",
 }
 
 _FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
@@ -86,21 +153,47 @@ def load_themes(path: Path = THEMES_PATH) -> dict[str, dict[str, Any]]:
     return data["themes"]
 
 
-def hex_to_rgba(color_spec: str, theme: dict[str, Any], alpha: int = 255) -> tuple[int, int, int, int]:
-    """Resolve either a theme key (e.g. 'accent_1') or a #RRGGBB hex string."""
-    if not color_spec:
-        color_spec = "#1A1817"
+def resolve_color_hex(color_spec: Any, theme: dict[str, Any]) -> str | None:
+    """Resolve a theme key, CSS color keyword, or #hex string to a hex string.
+
+    Returns None when the spec cannot be resolved to a valid hex color.
+    """
+    if not isinstance(color_spec, str) or not color_spec.strip():
+        return None
     resolved = theme.get(color_spec, color_spec)
     if not isinstance(resolved, str):
-        resolved = "#1A1817"
-    s = resolved.strip().lstrip("#")
+        return None
+    s = resolved.strip()
+    if not s.startswith("#") and s.lower() in CSS_COLORS:
+        s = CSS_COLORS[s.lower()]
+    s = s.lstrip("#")
     if len(s) == 3:
         s = "".join(c * 2 for c in s)
+    if len(s) not in (6, 8):
+        return None
+    try:
+        int(s, 16)
+    except ValueError:
+        return None
+    return s
+
+
+def is_valid_color_spec(color_spec: Any, theme: dict[str, Any]) -> bool:
+    """True when a storyboard color value resolves to a real color."""
+    return resolve_color_hex(color_spec, theme) is not None
+
+
+def hex_to_rgba(color_spec: str, theme: dict[str, Any], alpha: int = 255) -> tuple[int, int, int, int]:
+    """Resolve a theme key, CSS color keyword (e.g. 'tomato'), or #RRGGBB hex string.
+
+    Unresolvable specs fall back to the default ink color instead of raising.
+    """
+    s = resolve_color_hex(color_spec, theme)
+    if s is None:
+        return (26, 24, 23, alpha)
     if len(s) == 6:
         return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), alpha)
-    if len(s) == 8:
-        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), int(s[6:8], 16))
-    return (26, 24, 23, alpha)
+    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), int(s[6:8], 16))
 
 
 def get_font(style: str = "sans_bold", size: int = 42, custom_path: str | None = None):

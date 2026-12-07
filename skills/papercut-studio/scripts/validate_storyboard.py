@@ -9,7 +9,7 @@ Checks:
 - Element-to-element opaque cutout overlap detection (time-window aware)
 - Real rendered bounding boxes for polaroid, headline_strip, torn_card, sticker_badge, highlighter
 - Font readability floor & card text overflow checks
-- Aspect-ratio-aware safe-zone checks (9:16 mobile HUD vs landscape/square 5% canvas bounds)
+- Aspect-ratio-aware safe-zone checks (9:16 mobile HUD vs landscape/square 3% canvas bounds)
 """
 
 import argparse
@@ -28,11 +28,15 @@ from papercut_engine import (
     SUPPORTED_EXITS,
     SUPPORTED_TRANSITIONS,
     compute_polaroid_box,
+    is_valid_color_spec,
     load_themes,
     measure_headline_strip_metrics,
     measure_torn_card_text_layout,
     resolve_anchor_center,
 )
+
+COLOR_FIELDS = ("color", "bg", "kicker_color", "text_color")
+COLOR_LIST_FIELDS = ("colors", "text_colors")
 
 
 def compute_element_bounds(el: dict, width: int, height: int) -> tuple[float, float, float, float] | None:
@@ -60,7 +64,52 @@ def compute_element_bounds(el: dict, width: int, height: int) -> tuple[float, fl
         anchor = el.get("anchor", DEFAULT_ANCHOR["highlighter"])
         cx, cy = resolve_anchor_center(float(el.get("x", 0.14)) * width, float(el.get("y", 0.48)) * height, ew, eh, anchor)
         return ((cx - ew / 2.0) / width, (cy - eh / 2.0) / height, (cx + ew / 2.0) / width, (cy + eh / 2.0) / height)
+    if etype == "doodle_underline":
+        scale = min(width, height) / 1080.0
+        half_h_px = float(el.get("stroke_width", 6)) * scale / 2.0 + 4.0 * scale
+        x = float(el.get("x", 0.14))
+        y = float(el.get("y", 0.40))
+        w = float(el.get("w", 0.55))
+        return (x, y - half_h_px / height, x + w, y + half_h_px / height)
+    if etype == "doodle_circle":
+        rx_px = float(el.get("rx", 0.22)) * width
+        ry_px = float(el.get("ry", 0.06)) * height
+        anchor = el.get("anchor", DEFAULT_ANCHOR["doodle_circle"])
+        cx, cy = resolve_anchor_center(float(el.get("x", 0.45)) * width, float(el.get("y", 0.50)) * height, rx_px * 2, ry_px * 2, anchor)
+        return ((cx - rx_px) / width, (cy - ry_px) / height, (cx + rx_px) / width, (cy + ry_px) / height)
+    if etype == "doodle_arrow":
+        x1 = float(el.get("x1", 0.28))
+        y1 = float(el.get("y1", 0.36))
+        x2 = float(el.get("x2", 0.48))
+        y2 = float(el.get("y2", 0.46))
+        mx = (x1 + x2) / 2.0 + float(el.get("curve", -0.05))
+        my = (y1 + y2) / 2.0 + float(el.get("curve_y", -0.04))
+        pad = 0.012
+        return (min(x1, x2, mx) - pad, min(y1, y2, my) - pad, max(x1, x2, mx) + pad, max(y1, y2, my) + pad)
     return None
+
+
+def _validate_colors(el: dict, theme_colors: dict, sid: str, ei: int, errors: list[dict]) -> None:
+    """Reject color values that are neither theme keys, CSS keywords, nor valid hex."""
+    for field in COLOR_FIELDS:
+        if field in el and el[field] is not None and not is_valid_color_spec(el[field], theme_colors):
+            errors.append({
+                "rule": "invalid-color",
+                "scene": sid,
+                "element": ei,
+                "detail": f"`{field}` value {el[field]!r} is not a theme key, CSS color keyword, or valid #hex color.",
+            })
+    for field in COLOR_LIST_FIELDS:
+        values = el.get(field)
+        if isinstance(values, list):
+            for v in values:
+                if not is_valid_color_spec(v, theme_colors):
+                    errors.append({
+                        "rule": "invalid-color",
+                        "scene": sid,
+                        "element": ei,
+                        "detail": f"`{field}` entry {v!r} is not a theme key, CSS color keyword, or valid #hex color.",
+                    })
 
 
 def compute_overlap_fraction(
@@ -134,7 +183,8 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
     fps = int(storyboard.get("fps", 12))
     theme = storyboard.get("theme", "kraft-zine")
     is_vertical = h > w
-    safezone_profile = "vertical-9x16-hud" if is_vertical else "landscape-5pct-bounds"
+    safezone_profile = "vertical-9x16-hud" if is_vertical else "landscape-3pct-bounds"
+    theme_colors = themes.get(theme, {})
     min_readable_px = max(20, int(round(0.017 * h)))
 
     if w < 128 or h < 128:
@@ -169,6 +219,13 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
         trans = sc.get("transition", "cut")
         if trans not in SUPPORTED_TRANSITIONS:
             errors.append({"rule": "unknown-transition", "scene": sid, "detail": f"Unsupported transition '{trans}'."})
+
+        if sc.get("bg_override") is not None and not is_valid_color_spec(sc["bg_override"], theme_colors):
+            errors.append({
+                "rule": "invalid-color",
+                "scene": sid,
+                "detail": f"`bg_override` value {sc['bg_override']!r} is not a theme key, CSS color keyword, or valid #hex color.",
+            })
 
         elements = sc.get("elements", [])
         if not isinstance(elements, list) or not elements:
@@ -218,6 +275,8 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
 
             if not _validate_normalized_coords(el, sid, ei, errors):
                 continue
+
+            _validate_colors(el, theme_colors, sid, ei, errors)
 
             if etype == "polaroid" and el.get("image"):
                 ip = Path(el["image"])
