@@ -1,4 +1,6 @@
+import errno
 import json
+import site
 import subprocess
 import sys
 import tempfile
@@ -335,6 +337,203 @@ class TestRendererParallelCLIAndSRT(unittest.TestCase):
         chunks = cli.build_scene_aligned_chunks(r, workers=4)
         flat = [idx for ch in chunks for idx in ch]
         self.assertEqual(flat, list(range(r.total_frames)))
+
+
+class _FakeStdin:
+    def __init__(self, exc=None):
+        self.exc = exc
+        self.closed = False
+
+    def write(self, data):
+        if self.exc is not None:
+            raise self.exc
+        return len(data)
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeStderr:
+    def __init__(self, chunks=(b"ffmpeg boom",)):
+        self._chunks = list(chunks)
+        self.closed = False
+
+    def read(self, _n):
+        return self._chunks.pop(0) if self._chunks else b""
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeProc:
+    """Minimal subprocess.Popen stand-in for stream_frames_to_ffmpeg tests."""
+
+    def __init__(self, stdin_exc=None, ret=1):
+        self.stdin = _FakeStdin(stdin_exc)
+        self.stderr = _FakeStderr()
+        self._ret = ret
+        self._exited = False
+        self.terminated = False
+        self.waited = False
+
+    def poll(self):
+        return self._ret if (self._exited or self.terminated) else None
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self):
+        self.waited = True
+        self._exited = True
+        return self._ret
+
+
+class TestAuditRound2Regressions(unittest.TestCase):
+    # M2: the SRT generator must pass its own strict validation, and
+    # overlapping cues must not drift the total past the last cue's end.
+    def test_srt_leading_silence_and_overlap_pass_strict_validation(self):
+        cues = [
+            {"start": 1.0, "end": 5.0, "text": "satu dua tiga"},
+            {"start": 4.0, "end": 7.0, "text": "empat lima enam"},
+            {"start": 6.0, "end": 8.0, "text": "tujuh delapan"},
+        ]
+        sb = srt_conv.convert_srt_to_storyboard(cues)
+        self.assertEqual(sb["scenes"][0]["id"], "silence_intro")
+        self.assertTrue(sb["scenes"][0]["allow_empty"])
+        total = sum(sc["duration"] for sc in sb["scenes"])
+        self.assertAlmostEqual(total, 8.0)
+
+        rep = validator.validate_storyboard(sb)
+        self.assertTrue(rep["valid"], f"generated storyboard invalid: {rep['errors']}")
+        self.assertEqual(rep["warnings"], [], f"generated storyboard warnings: {rep['warnings']}")
+
+        # The documented CLI flow (generate, then validate --strict) agrees.
+        with tempfile.TemporaryDirectory() as td:
+            sb_path = Path(td) / "storyboard.json"
+            sb_path.write_text(json.dumps(sb), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "validate_storyboard.py"), str(sb_path), "--strict"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_unmarked_empty_scene_still_warns(self):
+        sb = {
+            "width": 1080, "height": 1920, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 1.0, "elements": []}],
+        }
+        rep = validator.validate_storyboard(sb)
+        self.assertIn("empty-scene", [w["rule"] for w in rep["warnings"]])
+
+    # M3: pip install --user . places data files under site.USER_BASE, so
+    # that base must be part of the themes.json search chain.
+    def test_themes_candidates_include_user_base(self):
+        user_candidate = Path(site.USER_BASE) / "papercut-studio" / "themes.json"
+        self.assertIn(user_candidate, engine._themes_path_candidates())
+        self.assertIn(user_candidate, srt_conv._themes_path_candidates())
+        self.assertTrue(engine._resolve_themes_path().exists())
+
+    # M4a: empty / non-list color lists are rejected by the validator and
+    # survived by the engine instead of raising ZeroDivisionError.
+    def test_validator_rejects_empty_and_nonlist_color_lists(self):
+        base_el = {"type": "headline_strip", "x": 0.44, "y": 0.35, "lines": ["HALO"], "font_size": 0.04}
+
+        def rep_for(el):
+            sb = {"width": 1080, "height": 1920, "fps": 12, "theme": "kraft-zine",
+                  "scenes": [{"id": "s1", "duration": 2.0, "elements": [el]}]}
+            return validator.validate_storyboard(sb)
+
+        rep_empty = rep_for(dict(base_el, colors=[]))
+        self.assertFalse(rep_empty["valid"])
+        self.assertIn("empty-color-list", {e["rule"] for e in rep_empty["errors"]})
+
+        rep_str = rep_for(dict(base_el, text_colors="ink_primary"))
+        self.assertFalse(rep_str["valid"])
+        self.assertIn("invalid-color-list", {e["rule"] for e in rep_str["errors"]})
+
+    def test_engine_renders_headline_with_empty_color_lists(self):
+        sb = {
+            "width": 540, "height": 960, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 1.0, "elements": [
+                {"type": "headline_strip", "x": 0.44, "y": 0.35, "lines": ["HALO"],
+                 "font_size": 0.04, "colors": [], "text_colors": []},
+            ]}],
+        }
+        frame = engine.PapercutRenderer(sb).render_frame(0)
+        self.assertEqual(frame.size, (540, 960))
+
+    # M4b: the 9:16 safe-zone check covers the left edge and the upper
+    # right (above the action rail), not only bottom/top/right-rail.
+    def test_validator_flags_safezone_left_and_upper_right(self):
+        sb = {
+            "width": 1080, "height": 1920, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 2.0, "elements": [
+                {"type": "torn_card", "x": 0.02, "y": 0.45, "w": 0.60, "h": 0.20, "text": "Too far left"},
+                {"type": "sticker_badge", "x": 0.98, "y": 0.20, "radius": 0.095, "text": "OFF"},
+            ]}],
+        }
+        rep = validator.validate_storyboard(sb)
+        rules = [w["rule"] for w in rep["warnings"]]
+        self.assertIn("safezone-left-overlap", rules)
+        self.assertIn("safezone-right-overlap", rules)
+
+    # M4c: photo_aspect must be positive; tiny polaroids must not crash.
+    def test_photo_aspect_validated_and_engine_guards_polaroid_box(self):
+        sb = {
+            "width": 1080, "height": 1920, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 2.0, "elements": [
+                {"type": "polaroid", "x": 0.44, "y": 0.40, "w": 0.40, "photo_aspect": 0},
+            ]}],
+        }
+        rep = validator.validate_storyboard(sb)
+        self.assertFalse(rep["valid"])
+        self.assertIn("invalid-photo-aspect", {e["rule"] for e in rep["errors"]})
+
+        box = engine.compute_polaroid_box({"photo_aspect": -2.0, "w": 0.02}, 1080, 1920)
+        self.assertLess(box[1], box[3])
+
+        tiny = {
+            "width": 540, "height": 960, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 1.0, "elements": [
+                {"type": "polaroid", "x": 0.44, "y": 0.40, "w": 0.02, "photo_aspect": 0},
+            ]}],
+        }
+        frame = engine.PapercutRenderer(tiny).render_frame(0)
+        self.assertEqual(frame.size, (540, 960))
+
+    # M5: Windows EINVAL and POSIX EPIPE on the FFmpeg pipe are both
+    # treated as "FFmpeg exited early", surfacing its stderr and code.
+    def test_ffmpeg_stream_treats_einval_and_epipe_as_early_exit(self):
+        for exc in (OSError(errno.EINVAL, "Invalid argument"), BrokenPipeError(errno.EPIPE, "Broken pipe")):
+            proc = _FakeProc(stdin_exc=exc, ret=1)
+            ret, stderr_out = cli.stream_frames_to_ffmpeg(proc, iter([(0, b"frame")]))
+            self.assertEqual(ret, 1)
+            self.assertIn("ffmpeg boom", stderr_out)
+            self.assertTrue(proc.stdin.closed)
+            self.assertTrue(proc.waited)
+
+    def test_ffmpeg_stream_normal_completion(self):
+        proc = _FakeProc(ret=0)
+        ret, _ = cli.stream_frames_to_ffmpeg(proc, iter([(0, b"a"), (1, b"b")]))
+        self.assertEqual(ret, 0)
+        self.assertFalse(proc.terminated)
+        self.assertTrue(proc.stderr.closed)
+
+    # M5: if frame generation itself blows up mid-render, FFmpeg is
+    # terminated and waited on instead of being left orphaned.
+    def test_ffmpeg_stream_cleans_up_when_frame_generator_raises(self):
+        proc = _FakeProc(ret=0)
+
+        def exploding_frames():
+            yield 0, b"frame"
+            raise RuntimeError("render blew up")
+
+        with self.assertRaises(RuntimeError):
+            cli.stream_frames_to_ffmpeg(proc, exploding_frames())
+        self.assertTrue(proc.stdin.closed)
+        self.assertTrue(proc.terminated)
+        self.assertTrue(proc.waited)
+        self.assertTrue(proc.stderr.closed)
 
 
 if __name__ == "__main__":

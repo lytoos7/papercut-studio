@@ -17,16 +17,34 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-def _resolve_themes_path() -> Path:
-    here = Path(__file__).resolve().parent
-    # In-repo / installed-skill layout: scripts/ sits beside references/.
-    repo_layout = here.parent / "references" / "themes.json"
-    if repo_layout.exists():
-        return repo_layout
-    # pip-installed layout: themes.json is installed as a data file
-    # under <sys.prefix>/papercut-studio/ (see pyproject.toml).
+def _themes_path_candidates() -> list[Path]:
+    """Every location themes.json can legitimately live, in lookup order."""
+    import site
     import sys
-    return Path(sys.prefix) / "papercut-studio" / "themes.json"
+
+    here = Path(__file__).resolve().parent
+    candidates = [
+        # In-repo / installed-skill layout: scripts/ sits beside references/.
+        here.parent / "references" / "themes.json",
+        # pip-installed layout: themes.json is installed as a data file
+        # under <sys.prefix>/papercut-studio/ (see pyproject.toml).
+        Path(sys.prefix) / "papercut-studio" / "themes.json",
+    ]
+    # `pip install --user .` puts data files under site.USER_BASE instead
+    # of sys.prefix, so that base must be searched too.
+    user_base = getattr(site, "USER_BASE", None)
+    if user_base:
+        candidates.append(Path(user_base) / "papercut-studio" / "themes.json")
+    return candidates
+
+
+def _resolve_themes_path() -> Path:
+    candidates = _themes_path_candidates()
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    # Nothing found: report the standard install location in error messages.
+    return candidates[1]
 
 
 THEMES_PATH = _resolve_themes_path()
@@ -259,13 +277,23 @@ def resolve_anchor_center(
     return (x_px, y_px)
 
 
+def _photo_aspect(el: dict[str, Any]) -> float:
+    """Photo height/width ratio for a polaroid; non-positive or non-numeric
+    values fall back to the default instead of producing a negative box."""
+    try:
+        aspect = float(el.get("photo_aspect", 0.85))
+    except (TypeError, ValueError):
+        return 0.85
+    return aspect if aspect > 0 else 0.85
+
+
 def compute_polaroid_box(el: dict[str, Any], width: int, height: int) -> tuple[float, float, float, float]:
     """Return normalized (x1, y1, x2, y2) bounding box of a polaroid element."""
     pw = float(el.get("w", 0.54)) * width
     border = max(10.0, pw * 0.055)
     chin = max(28.0, pw * 0.20)
     img_w = max(10.0, pw - border * 2)
-    img_h = img_w * float(el.get("photo_aspect", 0.85))
+    img_h = img_w * _photo_aspect(el)
     ph = border + img_h + chin
     anchor = el.get("anchor", DEFAULT_ANCHOR["polaroid"])
     cx, cy = resolve_anchor_center(float(el.get("x", 0.45)) * width, float(el.get("y", 0.46)) * height, pw, ph, anchor)
@@ -914,8 +942,10 @@ class PapercutRenderer:
 
             cx_base = metrics["cx"]
             cy_base = metrics["cy"]
-            colors = el.get("colors", ["paper_light", "accent_2", "accent_1"])
-            text_colors = el.get("text_colors", ["ink_primary"])
+            # `or` (not a .get default) so an explicit empty list also falls
+            # back instead of dividing by zero in the per-line cycle below.
+            colors = el.get("colors") or ["paper_light", "accent_2", "accent_1"]
+            text_colors = el.get("text_colors") or ["ink_primary"]
             stagger = float(el.get("stagger", 0.20))
 
             fnt = metrics["font"]
@@ -1053,8 +1083,8 @@ class PapercutRenderer:
             pw = int(round(float(el.get("w", 0.54)) * self.width))
             border = max(10, int(round(pw * 0.055)))
             chin = max(28, int(round(pw * 0.20)))
-            img_w = pw - border * 2
-            img_h = int(round(img_w * float(el.get("photo_aspect", 0.85))))
+            img_w = max(10, pw - border * 2)
+            img_h = max(10, int(round(img_w * _photo_aspect(el))))
             ph = border + img_h + chin
             anchor = el.get("anchor", DEFAULT_ANCHOR["polaroid"])
             cx, cy = resolve_anchor_center(float(el.get("x", 0.45)) * self.width, float(el.get("y", 0.46)) * self.height, pw, ph, anchor)

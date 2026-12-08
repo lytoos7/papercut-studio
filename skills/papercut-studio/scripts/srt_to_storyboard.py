@@ -7,8 +7,28 @@ into a safe-zone-compliant, overlap-free Papercut Studio JSON storyboard.
 import argparse
 import json
 import re
+import site
 import sys
 from pathlib import Path
+
+
+def _themes_path_candidates() -> list[Path]:
+    """Every location themes.json can legitimately live, in lookup order.
+
+    Mirrors papercut_engine._themes_path_candidates (kept stdlib-only here
+    so SRT conversion never needs Pillow just to check a theme name).
+    """
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here.parent / "references" / "themes.json",
+        Path(sys.prefix) / "papercut-studio" / "themes.json",
+    ]
+    # `pip install --user .` puts data files under site.USER_BASE instead
+    # of sys.prefix, so that base must be searched too.
+    user_base = getattr(site, "USER_BASE", None)
+    if user_base:
+        candidates.append(Path(user_base) / "papercut-studio" / "themes.json")
+    return candidates
 
 
 def parse_srt_time(ts: str) -> float:
@@ -75,28 +95,34 @@ def convert_srt_to_storyboard(
     transitions = ["cut", "paper_swipe_left", "paper_swipe_up"]
     tilts = [-2.2, 1.8, -1.6, 2.1]
 
-    # Preserve the voiceover timeline exactly: scenes are sequential, so a
-    # leading silence becomes an empty intro scene and each scene lasts
-    # until the next cue starts (never stretched, never extended past its
-    # own end when cues overlap).
+    # Preserve the voiceover timeline exactly. Scenes play sequentially,
+    # so a running cursor tracks where each scene actually starts on the
+    # output timeline: a leading silence becomes an empty intro scene
+    # (flagged allow_empty so the validator accepts the generator's own
+    # output), each scene lasts until the next cue starts (filling gaps),
+    # and when cues overlap the previous scene already covers the next
+    # cue's head, so its duration is measured from the cursor — the total
+    # never drifts past the last cue's end.
+    cursor = 0.0
     if cues[0]["start"] > 0.01:
+        intro_dur = round(cues[0]["start"], 2)
         scenes.append({
             "id": "silence_intro",
-            "duration": round(cues[0]["start"], 2),
+            "duration": intro_dur,
             "transition": "cut",
+            "allow_empty": True,
             "elements": [],
         })
+        cursor = intro_dur
 
     for idx, cue in enumerate(cues):
         if idx + 1 < len(cues):
-            # Scene runs until the next cue starts (filling any gap); when
-            # cues overlap it ends at its own end instead of extending.
             scene_end = max(cue["end"], cues[idx + 1]["start"])
         else:
             scene_end = cue["end"]
-        dur = round(scene_end - cue["start"], 2)
-        if dur < 0.1:
-            dur = 0.1
+        scene_start = max(cursor, cue["start"])
+        dur = round(max(0.1, scene_end - scene_start), 2)
+        cursor = scene_start + dur
         words = cue["text"].split()
 
         elements = []
@@ -177,11 +203,8 @@ def main():
         print(f"Error: File not found: {srt_path}", file=sys.stderr)
         sys.exit(2)
 
-    here = Path(__file__).resolve().parent
-    themes_path = here.parent / "references" / "themes.json"
-    if not themes_path.exists():
-        themes_path = Path(sys.prefix) / "papercut-studio" / "themes.json"
-    if themes_path.exists():
+    themes_path = next((p for p in _themes_path_candidates() if p.exists()), None)
+    if themes_path is not None:
         valid_themes = sorted(json.loads(themes_path.read_text(encoding="utf-8"))["themes"].keys())
         if args.theme not in valid_themes:
             print(f"Error: Unknown theme '{args.theme}'. Valid themes: {', '.join(valid_themes)}.", file=sys.stderr)

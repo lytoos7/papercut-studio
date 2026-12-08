@@ -100,16 +100,33 @@ def _validate_colors(el: dict, theme_colors: dict, sid: str, ei: int, errors: li
                 "detail": f"`{field}` value {el[field]!r} is not a theme key, CSS color keyword, or valid #hex color.",
             })
     for field in COLOR_LIST_FIELDS:
-        values = el.get(field)
-        if isinstance(values, list):
-            for v in values:
-                if not is_valid_color_spec(v, theme_colors):
-                    errors.append({
-                        "rule": "invalid-color",
-                        "scene": sid,
-                        "element": ei,
-                        "detail": f"`{field}` entry {v!r} is not a theme key, CSS color keyword, or valid #hex color.",
-                    })
+        if field not in el:
+            continue
+        values = el[field]
+        if not isinstance(values, list):
+            errors.append({
+                "rule": "invalid-color-list",
+                "scene": sid,
+                "element": ei,
+                "detail": f"`{field}` must be a list of colors, got {values!r}.",
+            })
+            continue
+        if not values:
+            errors.append({
+                "rule": "empty-color-list",
+                "scene": sid,
+                "element": ei,
+                "detail": f"`{field}` must not be empty; the renderer cycles it per line and would divide by zero.",
+            })
+            continue
+        for v in values:
+            if not is_valid_color_spec(v, theme_colors):
+                errors.append({
+                    "rule": "invalid-color",
+                    "scene": sid,
+                    "element": ei,
+                    "detail": f"`{field}` entry {v!r} is not a theme key, CSS color keyword, or valid #hex color.",
+                })
 
 
 def compute_overlap_fraction(
@@ -229,7 +246,11 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
 
         elements = sc.get("elements", [])
         if not isinstance(elements, list) or not elements:
-            warnings.append({"rule": "empty-scene", "scene": sid, "detail": "Scene has no elements."})
+            # Scenes the author explicitly marks allow_empty (e.g. the
+            # silence_intro scene srt_to_storyboard.py generates for a
+            # leading voiceover pause) are intentional, not a mistake.
+            if not sc.get("allow_empty"):
+                warnings.append({"rule": "empty-scene", "scene": sid, "detail": "Scene has no elements."})
             continue
 
         opaque_boxes: list[tuple[int, str, tuple[float, float, float, float], float, float, bool]] = []
@@ -277,6 +298,19 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
                 continue
 
             _validate_colors(el, theme_colors, sid, ei, errors)
+
+            if etype == "polaroid" and el.get("photo_aspect") is not None:
+                try:
+                    aspect = float(el["photo_aspect"])
+                except (TypeError, ValueError):
+                    aspect = 0.0
+                if aspect <= 0:
+                    errors.append({
+                        "rule": "invalid-photo-aspect",
+                        "scene": sid,
+                        "element": ei,
+                        "detail": f"`photo_aspect` must be a positive number, got {el['photo_aspect']!r}.",
+                    })
 
             if etype == "polaroid" and el.get("image"):
                 ip = Path(el["image"])
@@ -370,12 +404,29 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
                             "element": ei,
                             "detail": f"`{etype}` top edge starts at y={y1:.2f} (< {SAFEZONE_9_16['y1']:.2f} top HUD limit).",
                         })
+                    if x1 < SAFEZONE_9_16["x1"] - 0.015:
+                        warnings.append({
+                            "rule": "safezone-left-overlap",
+                            "scene": sid,
+                            "element": ei,
+                            "detail": f"`{etype}` left edge starts at x={x1:.2f} (< {SAFEZONE_9_16['x1']:.2f} left safe-zone limit).",
+                        })
                     if x2 > SAFEZONE_9_16["x2"] + 0.02 and y2 > 0.42:
                         warnings.append({
                             "rule": "safezone-right-overlap",
                             "scene": sid,
                             "element": ei,
                             "detail": f"`{etype}` right edge extends to x={x2:.2f} (> {SAFEZONE_9_16['x2']:.2f} right action rail).",
+                        })
+                    elif x2 > 1.0 + 0.015:
+                        # Above the action rail the rail check does not
+                        # apply, but an element past the canvas edge itself
+                        # is cropped on every platform.
+                        warnings.append({
+                            "rule": "safezone-right-overlap",
+                            "scene": sid,
+                            "element": ei,
+                            "detail": f"`{etype}` right edge extends to x={x2:.2f}, past the canvas edge (1.00); the overflow is cropped everywhere.",
                         })
                 else:
                     lb = SAFEZONE_LANDSCAPE

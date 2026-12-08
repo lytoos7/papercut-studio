@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
+import errno
 import json
 import os
 import shutil
@@ -140,6 +141,57 @@ def iter_rendered_frames_bytes(
                 pass
             for idx, raw_bytes in chunk_result:
                 yield idx, raw_bytes
+
+
+def stream_frames_to_ffmpeg(proc, frames) -> tuple[int, str]:
+    """Write rendered frames to FFmpeg's stdin while draining its stderr.
+
+    Returns (returncode, stderr_text). A pipe error that means FFmpeg has
+    already exited — EPIPE on POSIX, EINVAL on Windows — stops the write
+    loop so FFmpeg's own stderr can be reported by the caller. Any other
+    failure, including the frame generator raising mid-render, still runs
+    the cleanup in `finally` (close stdin, terminate if still running,
+    wait, join the drain thread, close stderr) before propagating, so no
+    orphaned FFmpeg process is left behind.
+    """
+    stderr_chunks: list[bytes] = []
+
+    def _drain_stderr():
+        # Drain stderr concurrently so FFmpeg can never block on a full
+        # pipe buffer while frames are still being written to stdin.
+        while True:
+            chunk = proc.stderr.read(65536)
+            if not chunk:
+                break
+            stderr_chunks.append(chunk)
+
+    drain = threading.Thread(target=_drain_stderr, daemon=True)
+    drain.start()
+    completed = False
+    ret = 0
+    try:
+        for _, raw in frames:
+            try:
+                proc.stdin.write(raw)
+            except OSError as exc:
+                if isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL):
+                    break
+                raise
+        completed = True
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        if not completed and proc.poll() is None:
+            proc.terminate()
+        ret = proc.wait()
+        drain.join(timeout=10)
+        try:
+            proc.stderr.close()
+        except (OSError, ValueError):
+            pass
+    return ret, b"".join(stderr_chunks).decode("utf-8", errors="ignore")
 
 
 def run_doctor() -> dict:
@@ -383,33 +435,10 @@ def main():
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         assert proc.stdin is not None
         assert proc.stderr is not None
-        stderr_chunks: list[bytes] = []
-
-        def _drain_stderr():
-            # Drain stderr concurrently so FFmpeg can never block on a full
-            # pipe buffer while frames are still being written to stdin.
-            while True:
-                chunk = proc.stderr.read(65536)
-                if not chunk:
-                    break
-                stderr_chunks.append(chunk)
-
-        drain = threading.Thread(target=_drain_stderr, daemon=True)
-        drain.start()
-        try:
-            for _, raw in iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer):
-                proc.stdin.write(raw)
-        except BrokenPipeError:
-            # FFmpeg exited early; its real error is in the drained stderr.
-            pass
-        finally:
-            try:
-                proc.stdin.close()
-            except BrokenPipeError:
-                pass
-        ret = proc.wait()
-        drain.join(timeout=10)
-        stderr_out = b"".join(stderr_chunks).decode("utf-8", errors="ignore")
+        ret, stderr_out = stream_frames_to_ffmpeg(
+            proc,
+            iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer),
+        )
         if ret != 0:
             print(f"FFmpeg failed (exit {ret}):\n{stderr_out[-800:]}", file=sys.stderr)
             sys.exit(ret)
