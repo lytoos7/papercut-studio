@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-render_papercut.py (v1.0.3): Bounded-memory multi-core CLI renderer for Papercut Studio.
+render_papercut.py (v1.0.4): Bounded-memory multi-core CLI renderer for Papercut Studio.
 Supports:
 - .mp4 export via zero-temp-file FFmpeg rawvideo pipe with --audio-fit (pad|trim|shortest)
 - Compact .gif animated export using shared adaptive palette quantization (no FFmpeg required)
@@ -203,7 +203,7 @@ def run_doctor() -> dict:
 
     ffmpeg = shutil.which("ffmpeg")
     return {
-        "version": "1.0.3",
+        "version": "1.0.4",
         "python": sys.version.split()[0],
         "cpu_cores": os.cpu_count() or 1,
         "pillow": pil_ver or "missing (required: `pip install Pillow`)",
@@ -445,6 +445,16 @@ def main():
         print(f"Rendered MP4 ({renderer.total_frames} frames @ {renderer.fps}fps, {renderer.width}x{renderer.height}, "
               f"workers={workers}) -> {out_path} in {time.time() - t0:.2f}s")
         return
+
+    if out_path.suffix:
+        # Anything reaching here has an extension that is not a supported
+        # single-file format (.mp4/.mov/.mkv/.gif/image). Refuse loudly
+        # instead of silently treating e.g. "out.webm" as a PNG sequence
+        # directory name.
+        print(f"Error: Unsupported output extension '{out_path.suffix}'. Supported outputs: "
+              ".mp4, .mov, .mkv (video), .gif (animation), .png/.jpg/.jpeg/.webp (single frame, see --frame), "
+              "or a path without an extension for a PNG frame sequence directory.", file=sys.stderr)
+        sys.exit(2)
 
     out_path.mkdir(parents=True, exist_ok=True)
     for idx, raw in iter_rendered_frames_bytes(storyboard, sb_path.parent, args.proxy, args.show_safezone, workers, renderer):

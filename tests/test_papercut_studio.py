@@ -536,5 +536,133 @@ class TestAuditRound2Regressions(unittest.TestCase):
         self.assertTrue(proc.stderr.closed)
 
 
+class TestAuditRound3Regressions(unittest.TestCase):
+    """Round-3 external audit minors: clean SRT CLI errors, strict numeric
+    schema types, doodle_circle anchor consistency, explicit output formats."""
+
+    # Item 3: an empty .srt must fail with a clean "Error:" message and a
+    # non-zero exit code — not a raw ValueError traceback.
+    def test_srt_cli_empty_file_fails_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            empty = Path(td) / "empty.srt"
+            empty.write_text("", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "srt_to_storyboard.py"), str(empty), "-o", str(Path(td) / "out.json")],
+                capture_output=True, text=True,
+            )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("Error:", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_srt_cli_garbage_file_fails_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            junk = Path(td) / "junk.srt"
+            junk.write_text("this is not a subtitle file\njust some prose\n", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "srt_to_storyboard.py"), str(junk), "-o", str(Path(td) / "out.json")],
+                capture_output=True, text=True,
+            )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("Error:", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    # Item 4a: numeric-looking strings and booleans must be rejected as
+    # schema errors instead of being silently coerced by float()/int().
+    def test_validator_rejects_string_and_bool_numbers(self):
+        def rules_for(sb):
+            report = validator.validate_storyboard(sb)
+            return {e["rule"] for e in report["errors"]}, report["valid"]
+
+        base_scene = {"id": "s1", "duration": 2.0, "elements": []}
+
+        rules, valid = rules_for({"width": "1080", "height": 1920, "fps": 12, "scenes": [base_scene]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-dimensions", rules)
+
+        rules, valid = rules_for({"width": 1080, "height": 1920, "fps": "12", "scenes": [base_scene]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-fps", rules)
+
+        rules, valid = rules_for({"width": 1080, "height": 1920, "fps": 12,
+                                  "scenes": [{"id": "s1", "duration": "2.0", "elements": []}]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-duration", rules)
+
+        # A non-numeric duration must be a schema error, not a crash.
+        rules, valid = rules_for({"width": 1080, "height": 1920, "fps": 12,
+                                  "scenes": [{"id": "s1", "duration": "abc", "elements": []}]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-duration", rules)
+
+        el = {"type": "torn_card", "x": "0.44", "y": 0.5, "w": 0.6, "h": 0.25, "text": "Halo dunia"}
+        rules, valid = rules_for({"width": 1080, "height": 1920, "fps": 12,
+                                  "scenes": [{"id": "s1", "duration": 2.0, "elements": [el]}]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-coordinate-type", rules)
+
+        el_bool = {"type": "torn_card", "x": True, "y": 0.5, "w": 0.6, "h": 0.25, "text": "Halo dunia"}
+        rules, valid = rules_for({"width": 1080, "height": 1920, "fps": 12,
+                                  "scenes": [{"id": "s1", "duration": 2.0, "elements": [el_bool]}]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-coordinate-type", rules)
+
+        el_time = {"type": "torn_card", "x": 0.44, "y": 0.5, "w": 0.6, "h": 0.25, "text": "Halo dunia", "start": "0.5"}
+        rules, valid = rules_for({"width": 1080, "height": 1920, "fps": 12,
+                                  "scenes": [{"id": "s1", "duration": 2.0, "elements": [el_time]}]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-element-time", rules)
+
+        el_aspect = {"type": "polaroid", "x": 0.44, "y": 0.5, "w": 0.5, "photo_aspect": "1.25"}
+        rules, valid = rules_for({"width": 1080, "height": 1920, "fps": 12,
+                                  "scenes": [{"id": "s1", "duration": 2.0, "elements": [el_aspect]}]})
+        self.assertFalse(valid)
+        self.assertIn("invalid-photo-aspect", rules)
+
+    # Item 4b: doodle_circle's anchor is fixed to "center" in the renderer,
+    # so the validator must compute centered bounds regardless of any
+    # "anchor" value and reject a non-center override as a schema error.
+    def test_doodle_circle_anchor_is_fixed_center(self):
+        el_plain = {"type": "doodle_circle", "x": 0.45, "y": 0.50, "rx": 0.20, "ry": 0.06}
+        el_tl = dict(el_plain, anchor="top-left")
+        b_plain = validator.compute_element_bounds(el_plain, 1080, 1920)
+        b_tl = validator.compute_element_bounds(el_tl, 1080, 1920)
+        self.assertEqual(b_plain, b_tl)
+        # Centered: (x - rx, y - ry) .. (x + rx, y + ry)
+        for got, want in zip(b_plain, (0.25, 0.44, 0.65, 0.56)):
+            self.assertAlmostEqual(got, want, places=6)
+
+        sb = {"width": 1080, "height": 1920, "fps": 12,
+              "scenes": [{"id": "s1", "duration": 2.0, "elements": [el_tl]}]}
+        report = validator.validate_storyboard(sb)
+        self.assertFalse(report["valid"])
+        self.assertIn("unsupported-anchor-override", {e["rule"] for e in report["errors"]})
+
+        sb_ok = {"width": 1080, "height": 1920, "fps": 12,
+                 "scenes": [{"id": "s1", "duration": 2.0, "elements": [dict(el_plain, anchor="center")]}]}
+        self.assertTrue(validator.validate_storyboard(sb_ok)["valid"])
+
+    # Item 5: an unknown output extension must fail loudly with an error
+    # naming the supported formats, not silently become a PNG sequence dir.
+    def test_render_cli_rejects_unknown_output_extension(self):
+        sb = {
+            "width": 270, "height": 480, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 0.5, "elements": [
+                {"type": "headline_strip", "x": 0.44, "y": 0.42, "lines": ["HALO"], "font_size": 0.05},
+            ]}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            sb_path = Path(td) / "sb.json"
+            sb_path.write_text(json.dumps(sb), encoding="utf-8")
+            out = Path(td) / "movie.webm"
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "render_papercut.py"), str(sb_path), "-o", str(out)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("Unsupported output extension", proc.stderr)
+            self.assertIn(".mp4", proc.stderr)
+            self.assertFalse(out.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

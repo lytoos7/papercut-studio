@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-validate_storyboard.py (v1.0.3): Deterministic pre-render linter for
+validate_storyboard.py (v1.0.4): Deterministic pre-render linter for
 Papercut Studio storyboards.
 
 Checks:
@@ -39,6 +39,19 @@ COLOR_FIELDS = ("color", "bg", "kicker_color", "text_color")
 COLOR_LIST_FIELDS = ("colors", "text_colors")
 
 
+def _as_number(value) -> float | None:
+    """Return `value` as a float only when it is a real JSON number.
+
+    Numeric-looking strings ("0.5") and booleans are rejected: the schema
+    declares these fields numeric, and silently coercing them would hide
+    authoring mistakes (in Python `float("0.5")` and `float(True)` both
+    succeed, so a bare cast is not a type check).
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
 def compute_element_bounds(el: dict, width: int, height: int) -> tuple[float, float, float, float] | None:
     """Return normalized (x1, y1, x2, y2) bounding box for foreground elements."""
     etype = el.get("type", "")
@@ -74,8 +87,11 @@ def compute_element_bounds(el: dict, width: int, height: int) -> tuple[float, fl
     if etype == "doodle_circle":
         rx_px = float(el.get("rx", 0.22)) * width
         ry_px = float(el.get("ry", 0.06)) * height
-        anchor = el.get("anchor", DEFAULT_ANCHOR["doodle_circle"])
-        cx, cy = resolve_anchor_center(float(el.get("x", 0.45)) * width, float(el.get("y", 0.50)) * height, rx_px * 2, ry_px * 2, anchor)
+        # The renderer always draws doodle_circle centered on (x, y) — its
+        # anchor is fixed to "center" (see storyboard-schema.md) — so the
+        # bounds must ignore any "anchor" value instead of mirroring an
+        # override the engine would not honor.
+        cx, cy = float(el.get("x", 0.45)) * width, float(el.get("y", 0.50)) * height
         return ((cx - rx_px) / width, (cy - ry_px) / height, (cx + rx_px) / width, (cy + ry_px) / height)
     if etype == "doodle_arrow":
         x1 = float(el.get("x1", 0.28))
@@ -151,9 +167,8 @@ def _validate_normalized_coords(el: dict, sid: str, ei: int, errors: list[dict])
     ok = True
     for pos_field in ("x", "y", "x1", "y1", "x2", "y2"):
         if pos_field in el and el[pos_field] is not None:
-            try:
-                val = float(el[pos_field])
-            except (TypeError, ValueError):
+            val = _as_number(el[pos_field])
+            if val is None:
                 errors.append({"rule": "invalid-coordinate-type", "scene": sid, "element": ei,
                                "detail": f"`{pos_field}` must be a normalized float (0.0-1.0), got {el[pos_field]!r}."})
                 ok = False
@@ -170,9 +185,8 @@ def _validate_normalized_coords(el: dict, sid: str, ei: int, errors: list[dict])
 
     for dim_field, max_v in [("w", 1.5), ("h", 1.5), ("radius", 0.5), ("rx", 0.8), ("ry", 0.8), ("font_size", 0.4), ("kicker_size", 0.25)]:
         if dim_field in el and el[dim_field] is not None:
-            try:
-                val = float(el[dim_field])
-            except (TypeError, ValueError):
+            val = _as_number(el[dim_field])
+            if val is None:
                 errors.append({"rule": "invalid-dimension-type", "scene": sid, "element": ei,
                                "detail": f"`{dim_field}` must be a positive normalized ratio, got {el[dim_field]!r}."})
                 ok = False
@@ -195,9 +209,17 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
     base_dir = storyboard_dir or Path(".")
     themes = load_themes()
 
-    w = int(storyboard.get("width", 1080))
-    h = int(storyboard.get("height", 1920))
-    fps = int(storyboard.get("fps", 12))
+    w_num = _as_number(storyboard.get("width", 1080))
+    h_num = _as_number(storyboard.get("height", 1920))
+    fps_num = _as_number(storyboard.get("fps", 12))
+    if w_num is None or h_num is None:
+        errors.append({"rule": "invalid-dimensions",
+                       "detail": f"Canvas width/height must be numbers, got width={storyboard.get('width')!r}, height={storyboard.get('height')!r}."})
+    if fps_num is None:
+        errors.append({"rule": "invalid-fps", "detail": f"FPS must be a number, got {storyboard.get('fps')!r}."})
+    w = int(w_num) if w_num is not None else 1080
+    h = int(h_num) if h_num is not None else 1920
+    fps = int(fps_num) if fps_num is not None else 12
     theme = storyboard.get("theme", "kraft-zine")
     is_vertical = h > w
     safezone_profile = "vertical-9x16-hud" if is_vertical else "landscape-3pct-bounds"
@@ -216,7 +238,7 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
         errors.append({"rule": "missing-scenes", "detail": "Storyboard must contain a non-empty 'scenes' array."})
         return {
             "valid": False,
-            "version": "1.0.3",
+            "version": "1.0.4",
             "safezone_profile": safezone_profile,
             "errors": errors,
             "warnings": warnings,
@@ -227,7 +249,10 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
     total_duration = 0.0
     for si, sc in enumerate(scenes):
         sid = sc.get("id", f"scene_{si + 1}")
-        dur = float(sc.get("duration", 0.0))
+        dur = _as_number(sc.get("duration", 0.0))
+        if dur is None:
+            errors.append({"rule": "invalid-duration", "scene": sid, "detail": f"Scene duration must be a number of seconds, got {sc.get('duration')!r}."})
+            continue
         if dur <= 0:
             errors.append({"rule": "invalid-duration", "scene": sid, "detail": f"Scene duration ({dur}) must be > 0."})
             continue
@@ -269,6 +294,14 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
                     "detail": f"Unsupported anchor '{el['anchor']}'. Valid: {sorted(SUPPORTED_ANCHORS)}.",
                 })
 
+            if etype == "doodle_circle" and "anchor" in el and el["anchor"] != DEFAULT_ANCHOR["doodle_circle"]:
+                errors.append({
+                    "rule": "unsupported-anchor-override",
+                    "scene": sid,
+                    "element": ei,
+                    "detail": "`doodle_circle` always renders centered on (x, y); its anchor is fixed to \"center\" and the renderer ignores any override.",
+                })
+
             enter = el.get("enter", "pop")
             if enter not in SUPPORTED_ENTERS:
                 errors.append({
@@ -287,8 +320,14 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
                     "detail": f"Unsupported exit animation '{exit_mode}'. Valid: {sorted(SUPPORTED_EXITS)}.",
                 })
 
-            start = float(el.get("start", 0.0))
-            end = float(el["end"]) if el.get("end") is not None else dur
+            start = _as_number(el.get("start", 0.0))
+            if start is None:
+                errors.append({"rule": "invalid-element-time", "scene": sid, "element": ei, "detail": f"Element `start` must be a number of seconds, got {el.get('start')!r}."})
+                start = 0.0
+            end = _as_number(el["end"]) if el.get("end") is not None else dur
+            if end is None:
+                errors.append({"rule": "invalid-element-time", "scene": sid, "element": ei, "detail": f"Element `end` must be a number of seconds, got {el.get('end')!r}."})
+                end = dur
             if start < 0 or start >= dur:
                 errors.append({"rule": "start-out-of-bounds", "scene": sid, "element": ei, "detail": f"Element start ({start}s) outside scene duration ({dur}s)."})
             if end <= start:
@@ -300,11 +339,8 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
             _validate_colors(el, theme_colors, sid, ei, errors)
 
             if etype == "polaroid" and el.get("photo_aspect") is not None:
-                try:
-                    aspect = float(el["photo_aspect"])
-                except (TypeError, ValueError):
-                    aspect = 0.0
-                if aspect <= 0:
+                aspect = _as_number(el["photo_aspect"])
+                if aspect is None or aspect <= 0:
                     errors.append({
                         "rule": "invalid-photo-aspect",
                         "scene": sid,
@@ -460,7 +496,7 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
 
     return {
         "valid": len(errors) == 0,
-        "version": "1.0.3",
+        "version": "1.0.4",
         "dimensions": f"{w}x{h}",
         "fps": fps,
         "theme": theme,

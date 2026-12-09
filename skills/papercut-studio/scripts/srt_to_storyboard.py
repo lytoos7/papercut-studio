@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-srt_to_storyboard.py (v1.0.3): Convert a narration .srt subtitle file directly
+srt_to_storyboard.py (v1.0.4): Convert a narration .srt subtitle file directly
 into a safe-zone-compliant, overlap-free Papercut Studio JSON storyboard.
 """
 
@@ -210,9 +210,19 @@ def main():
             print(f"Error: Unknown theme '{args.theme}'. Valid themes: {', '.join(valid_themes)}.", file=sys.stderr)
             sys.exit(2)
 
-    cues = parse_srt(srt_path.read_text(encoding="utf-8-sig", errors="ignore"))
+    try:
+        raw_srt = srt_path.read_text(encoding="utf-8-sig", errors="ignore")
+    except OSError as exc:
+        print(f"Error: Could not read {srt_path}: {exc}", file=sys.stderr)
+        sys.exit(2)
+
+    cues = parse_srt(raw_srt)
     w, h = (1080, 1920) if args.format == "9:16" else (1920, 1080)
-    sb = convert_srt_to_storyboard(cues, title=srt_path.stem, theme=args.theme, fps=args.fps, width=w, height=h)
+    try:
+        sb = convert_srt_to_storyboard(cues, title=srt_path.stem, theme=args.theme, fps=args.fps, width=w, height=h)
+    except ValueError as exc:
+        print(f"Error: {exc} The file may be empty or not a valid SRT subtitle file.", file=sys.stderr)
+        sys.exit(2)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(sb, indent=2) + "\n", encoding="utf-8")

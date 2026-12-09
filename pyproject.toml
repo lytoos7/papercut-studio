@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "papercut-studio"
-version = "1.0.3"
+version = "1.0.4"
 description = "Zero-browser procedural stop-motion paper collage & risograph video engine packaged as an Agent Skill."
 readme = "README.md"
 license = { text = "Proprietary" }

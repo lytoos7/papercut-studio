@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-papercut_engine.py (v1.0.3): Procedural stop-motion paper collage & risograph
+papercut_engine.py (v1.0.4): Procedural stop-motion paper collage & risograph
 rendering engine built purely on Python 3.10+ and Pillow (zero browser/Node.js).
 
 Performance architecture:

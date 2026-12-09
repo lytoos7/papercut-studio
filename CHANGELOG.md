@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-09
+
 ### Fixed
 - **License:** Replaced the MIT license with the Papercut Studio Commercial License (see `LICENSE`) and aligned `pyproject.toml` / `README.md` accordingly.
 - **Agent Skill Commands (`SKILL.md`):** Commands now resolve relative to the skill folder itself and are documented as single-line, cross-platform commands (Windows uses `python`).
@@ -18,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SRT Conversion (`srt_to_storyboard.py`):** Storyboard timing now preserves the voiceover timeline (leading silence, gaps, overlaps), numeric-only captions are kept, headline wrapping never drops words, and `--theme` is validated against `themes.json`.
 - **Safe Zones:** Landscape title-safe margin is 3% everywhere (code and docs now agree), and doodle elements are included in bounds/safe-zone validation.
 - **GIF Export (`render_papercut.py`):** Full-resolution GIF export streams frames through a disk spool instead of holding every frame in RAM.
+- **SRT Timeline Drift (`srt_to_storyboard.py`, `validate_storyboard.py`):** Overlapping cues no longer drift the total duration (scene durations are measured from a running timeline cursor), and the generated `silence_intro` scene is marked `"allow_empty": true` so generator output passes strict validation while unmarked empty scenes still warn.
+- **Theme Lookup (`papercut_engine.py`, `srt_to_storyboard.py`):** `themes.json` resolution now also searches `site.USER_BASE`, covering `pip install --user .` layouts.
+- **Color Lists & Safe Zones (`validate_storyboard.py`, `papercut_engine.py`):** Empty or non-list `colors`/`text_colors` are schema errors, the engine falls back safely instead of dividing by zero, the 9:16 safe-zone check covers the left edge and right canvas overflow, and `photo_aspect` is normalized and rejected when <= 0.
+- **FFmpeg Stream Cleanup (`render_papercut.py`):** Frame streaming treats `EPIPE`/`EINVAL` as an early FFmpeg exit and always runs process cleanup in a `finally` block, leaving no orphaned FFmpeg processes.
+- **SRT CLI Errors (`srt_to_storyboard.py`):** Empty or malformed `.srt` input now prints a clean `Error: ...` message and exits with code 2 instead of surfacing a raw `ValueError` traceback.
+- **Validator Type Strictness (`validate_storyboard.py`):** Numeric schema fields (canvas `width`/`height`/`fps`, scene `duration`, element `start`/`end`, coordinates, dimensions, `photo_aspect`) must be real JSON numbers — numeric-looking strings and booleans are rejected as schema errors instead of being silently coerced (or crashing the validator). `doodle_circle` bounds now always use its fixed center anchor, and an `anchor` override on `doodle_circle` is rejected because the renderer ignores it.
+- **Renderer Output (`render_papercut.py`):** An output path with an unsupported extension (e.g. `.webm`, `.avi`) now fails with an explicit error listing the supported formats instead of silently writing a PNG frame sequence into a directory with that name.
+- **Docs (`storyboard-schema.md`):** Documented the scene-level `allow_empty` flag.
+- **Assets (`logo.png`):** Losslessly recompressed (2.56 MB → 2.26 MB, pixel-identical, same dimensions).
 
 ## [1.0.3] - 2026-12-04
 

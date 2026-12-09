@@ -1,4 +1,4 @@
-# Papercut Studio Storyboard Schema (`v1.0.3`)
+# Papercut Studio Storyboard Schema (`v1.0.4`)
 
 Every video is defined by a single JSON file. All spatial coordinates (`x`, `y`, `w`, `h`, `radius`, `rx`, `ry`, `x1`, `y1`, `x2`, `y2`) use **normalized canvas ratios (`0.0` to `1.0`) — NOT pixel values**. Values outside valid ratio ranges are rejected as schema `ERROR`s.
 
@@ -46,6 +46,7 @@ Internal craft details (shadows, tape width, margins, and stop-motion boil) scal
 ```
 
 - `transition`: `"cut"` | `"paper_swipe_left"` | `"paper_swipe_up"`.
+- `allow_empty`: `true` marks a scene whose `elements` list is intentionally empty, so the validator does not emit an `empty-scene` warning for it. This exists for generated pauses — e.g. the `silence_intro` scene `srt_to_storyboard.py` emits when the voiceover starts after a leading silence. Omit it (or leave it `false`) for normal scenes; an unmarked empty scene still warns.
 
 ## Common Element Timing, Motion & Layout Fields
 
