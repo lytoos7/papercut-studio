@@ -776,6 +776,34 @@ class TestAuditRound5Regressions(unittest.TestCase):
                 self.assertNotIn("Traceback", proc.stderr)
                 self.assertFalse(out.exists())
 
+    # Round-6 closing audit: the validator accepts explicit null on the
+    # secondary doodle fields ("use the default"), so the renderer must
+    # honour the same contract — _draw_element reads them via _num_field,
+    # never a raw float(el.get(...)) that crashes on None.
+    def test_render_frame_accepts_null_doodle_secondary_fields(self):
+        sb = {
+            "width": 270, "height": 480, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 0.5, "elements": [
+                {"type": "doodle_arrow", "x1": 0.66, "y1": 0.54, "x2": 0.54, "y2": 0.45,
+                 "color": "accent_2", "stroke_width": None, "curve": None, "curve_y": None,
+                 "start": 0.0, "enter": "draw"},
+                {"type": "doodle_underline", "x": 0.18, "y": 0.685, "w": 0.5,
+                 "color": "accent_1", "stroke_width": None, "start": 0.0, "enter": "draw"},
+            ]}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            sb_path = Path(td) / "sb.json"
+            sb_path.write_text(json.dumps(sb), encoding="utf-8")
+            out = Path(td) / "frame.png"
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "render_papercut.py"), str(sb_path),
+                 "-o", str(out), "--frame", "0.1"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertTrue(out.exists())
+
     # Item 5: malformed storyboard JSON (and a non-object root) must fail
     # cleanly with Error + exit 2 in both CLIs, like the SRT path.
     def test_clis_reject_malformed_storyboard_json_cleanly(self):

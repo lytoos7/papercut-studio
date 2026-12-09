@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Renderer Output (`render_papercut.py`):** The output-extension guard now runs before the single-frame branch, so `--out poster.webm --frame 1` (or any `--frame` target that is not an image file) fails with a clean `Error:` message and exit code 2 instead of a raw Pillow `ValueError` traceback.
 - **Storyboard JSON Errors (`validate_storyboard.py`, `render_papercut.py`):** Malformed storyboard JSON and a non-object JSON root now fail with a clean `Error:` message and exit code 2 in both CLIs, consistent with the SRT error path, instead of a raw traceback.
 - **Examples (`examples/reel_zine_story.json`):** Demo kicker now reads `PAPERCUT STUDIO v1.0.5` instead of the stale `v1.0.3`. (`themes.json` keeps `schema_version` 1.0.3 — that is the theme schema version, not the package version.)
+- **Renderer Null Contract (`papercut_engine.py`):** Closing-audit catch — `_draw_element` still read `stroke_width`/`curve`/`curve_y` with raw `float(el.get(...))`, so the explicit `null` the validator accepts crashed rendering with `TypeError`; all three now go through `_num_field` like the rest of the engine. Regression test renders a frame with null doodle fields.
 
 ## [1.0.4] - 2026-12-09
 

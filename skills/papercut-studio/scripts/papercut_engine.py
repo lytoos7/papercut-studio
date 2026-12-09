@@ -1256,7 +1256,7 @@ class PapercutRenderer:
             layer = Image.new("RGBA", (self.width, self.height), (0, 0, 0, 0))
             ld = ImageDraw.Draw(layer)
             col = hex_to_rgba(el.get("color", "accent_1"), self.theme, alpha=235)
-            sw = max(2, int(round(float(el.get("stroke_width", 6)) * self.scale)))
+            sw = max(2, int(round(_num_field(el, "stroke_width", 6) * self.scale)))
             rng = random.Random(geom_seed)
 
             if etype == "doodle_underline":
@@ -1292,8 +1292,8 @@ class PapercutRenderer:
                 y1 = float(el.get("y1", 0.36)) * self.height + dy + bjy
                 x2 = float(el.get("x2", 0.48)) * self.width + dx + bjx
                 y2 = float(el.get("y2", 0.46)) * self.height + dy + bjy
-                mx = (x1 + x2) / 2.0 + float(el.get("curve", -0.05)) * self.width
-                my = (y1 + y2) / 2.0 + float(el.get("curve_y", -0.04)) * self.height
+                mx = (x1 + x2) / 2.0 + _num_field(el, "curve", -0.05) * self.width
+                my = (y1 + y2) / 2.0 + _num_field(el, "curve_y", -0.04) * self.height
                 steps = 20
                 n_draw = max(2, int(round(steps * draw_prog)))
                 pts = []
