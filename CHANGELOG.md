@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-09
+
+### Fixed
+- **Validator Secondary Numbers (`validate_storyboard.py`, `papercut_engine.py`):** The remaining bare `float()` casts on secondary numeric fields (`doodle_underline.stroke_width`, `doodle_arrow.curve`/`curve_y`, `headline_strip.max_width`) no longer crash validation: string/boolean values are rejected as `invalid-numeric-field` schema errors instead of being silently coerced (or crashing), an explicit `null` now means "use the default" as with other optional fields instead of raising `TypeError`, bounds computation falls back to the documented defaults, and the engine's headline metrics fall back the same way when rendering with `--skip-validate`.
+- **Fixed Anchors (`validate_storyboard.py`):** The `unsupported-anchor-override` check now covers all three fixed-anchor doodle elements — `doodle_underline` (fixed start point) and `doodle_arrow` (fixed endpoints) in addition to `doodle_circle` (fixed center) — matching what the renderer honors and what `storyboard-schema.md` documents.
+- **Renderer Output (`render_papercut.py`):** The output-extension guard now runs before the single-frame branch, so `--out poster.webm --frame 1` (or any `--frame` target that is not an image file) fails with a clean `Error:` message and exit code 2 instead of a raw Pillow `ValueError` traceback.
+- **Storyboard JSON Errors (`validate_storyboard.py`, `render_papercut.py`):** Malformed storyboard JSON and a non-object JSON root now fail with a clean `Error:` message and exit code 2 in both CLIs, consistent with the SRT error path, instead of a raw traceback.
+- **Examples (`examples/reel_zine_story.json`):** Demo kicker now reads `PAPERCUT STUDIO v1.0.5` instead of the stale `v1.0.3`. (`themes.json` keeps `schema_version` 1.0.3 — that is the theme schema version, not the package version.)
+
 ## [1.0.4] - 2026-12-09
 
 ### Fixed

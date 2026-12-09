@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-srt_to_storyboard.py (v1.0.4): Convert a narration .srt subtitle file directly
+srt_to_storyboard.py (v1.0.5): Convert a narration .srt subtitle file directly
 into a safe-zone-compliant, overlap-free Papercut Studio JSON storyboard.
 """
 

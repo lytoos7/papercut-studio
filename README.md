@@ -1,6 +1,6 @@
 <p align="center"><img src="logo.png" alt="Papercut Studio logo" width="220"></p>
 
-# ✂️ Papercut Studio (`v1.0.4`)
+# ✂️ Papercut Studio (`v1.0.5`)
 
 > **Zero-browser procedural stop-motion paper collage & risograph video engine.**  
 > Turn concise JSON storyboards or `.srt` transcripts into tactile 9:16 Reels/Shorts/TikTok or 16:9 YouTube animations — built with Python + Pillow and optional FFmpeg (no Chromium, no Node.js).

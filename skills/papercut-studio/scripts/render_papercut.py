@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-render_papercut.py (v1.0.4): Bounded-memory multi-core CLI renderer for Papercut Studio.
+render_papercut.py (v1.0.5): Bounded-memory multi-core CLI renderer for Papercut Studio.
 Supports:
 - .mp4 export via zero-temp-file FFmpeg rawvideo pipe with --audio-fit (pad|trim|shortest)
 - Compact .gif animated export using shared adaptive palette quantization (no FFmpeg required)
@@ -203,7 +203,7 @@ def run_doctor() -> dict:
 
     ffmpeg = shutil.which("ffmpeg")
     return {
-        "version": "1.0.4",
+        "version": "1.0.5",
         "python": sys.version.split()[0],
         "cpu_cores": os.cpu_count() or 1,
         "pillow": pil_ver or "missing (required: `pip install Pillow`)",
@@ -372,7 +372,14 @@ def main():
         print(f"Error: Storyboard not found: {sb_path}", file=sys.stderr)
         sys.exit(2)
 
-    storyboard = json.loads(sb_path.read_text(encoding="utf-8"))
+    try:
+        storyboard = json.loads(sb_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        print(f"Error: Could not parse storyboard JSON in {sb_path}: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(storyboard, dict):
+        print(f"Error: Storyboard root must be a JSON object, got {type(storyboard).__name__}: {sb_path}", file=sys.stderr)
+        sys.exit(2)
 
     if not args.skip_validate:
         val = validate_storyboard(storyboard, storyboard_dir=sb_path.parent)
@@ -386,9 +393,25 @@ def main():
             for w in val["warnings"]:
                 print(f" - [WARN] {w['rule']}: {w['detail']}")
 
+    out_path = Path(args.out)
+    out_suffix = out_path.suffix.lower()
+    # Validate the output target before rendering anything: the single-frame
+    # branch below used to run before the unsupported-extension check, so
+    # `--out poster.webm --frame 1` reached Pillow and died with a raw
+    # "unknown file extension" ValueError instead of this clean error.
+    if args.frame is not None and out_suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+        print(f"Error: --frame renders a single still image, so --out must be an image file "
+              f"(.png, .jpg, .jpeg, .webp); got '{out_path.suffix or '(no extension)'}'. "
+              "Drop --frame for video, GIF, or PNG-sequence output.", file=sys.stderr)
+        sys.exit(2)
+    if out_suffix and out_suffix not in {".mp4", ".mov", ".mkv", ".gif", ".png", ".jpg", ".jpeg", ".webp"}:
+        print(f"Error: Unsupported output extension '{out_path.suffix}'. Supported outputs: "
+              ".mp4, .mov, .mkv (video), .gif (animation), .png/.jpg/.jpeg/.webp (single frame, see --frame), "
+              "or a path without an extension for a PNG frame sequence directory.", file=sys.stderr)
+        sys.exit(2)
+
     t0 = time.time()
     renderer = PapercutRenderer(storyboard, storyboard_dir=sb_path.parent, proxy_scale=args.proxy)
-    out_path = Path(args.out)
     workers = max(1, int(args.workers))
 
     if args.cue_sheet:

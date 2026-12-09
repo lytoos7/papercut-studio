@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-validate_storyboard.py (v1.0.4): Deterministic pre-render linter for
+validate_storyboard.py (v1.0.5): Deterministic pre-render linter for
 Papercut Studio storyboards.
 
 Checks:
@@ -52,6 +52,20 @@ def _as_number(value) -> float | None:
     return float(value)
 
 
+def _num_or(el: dict, field: str, default: float) -> float:
+    """Numeric element field with fallback to its schema default.
+
+    Used by compute_element_bounds() for fields the coordinate/dimension
+    checks do not cover (doodle stroke/curve fields, headline max_width):
+    a mistyped value must never crash bounds computation. The schema error
+    itself is reported by _validate_secondary_numbers(); here the value
+    simply falls back to the documented default so the remaining checks
+    can still run for the rest of the storyboard.
+    """
+    val = _as_number(el.get(field, default))
+    return default if val is None else val
+
+
 def compute_element_bounds(el: dict, width: int, height: int) -> tuple[float, float, float, float] | None:
     """Return normalized (x1, y1, x2, y2) bounding box for foreground elements."""
     etype = el.get("type", "")
@@ -79,27 +93,27 @@ def compute_element_bounds(el: dict, width: int, height: int) -> tuple[float, fl
         return ((cx - ew / 2.0) / width, (cy - eh / 2.0) / height, (cx + ew / 2.0) / width, (cy + eh / 2.0) / height)
     if etype == "doodle_underline":
         scale = min(width, height) / 1080.0
-        half_h_px = float(el.get("stroke_width", 6)) * scale / 2.0 + 4.0 * scale
-        x = float(el.get("x", 0.14))
-        y = float(el.get("y", 0.40))
-        w = float(el.get("w", 0.55))
+        half_h_px = _num_or(el, "stroke_width", 6) * scale / 2.0 + 4.0 * scale
+        x = _num_or(el, "x", 0.14)
+        y = _num_or(el, "y", 0.40)
+        w = _num_or(el, "w", 0.55)
         return (x, y - half_h_px / height, x + w, y + half_h_px / height)
     if etype == "doodle_circle":
-        rx_px = float(el.get("rx", 0.22)) * width
-        ry_px = float(el.get("ry", 0.06)) * height
+        rx_px = _num_or(el, "rx", 0.22) * width
+        ry_px = _num_or(el, "ry", 0.06) * height
         # The renderer always draws doodle_circle centered on (x, y) — its
         # anchor is fixed to "center" (see storyboard-schema.md) — so the
         # bounds must ignore any "anchor" value instead of mirroring an
         # override the engine would not honor.
-        cx, cy = float(el.get("x", 0.45)) * width, float(el.get("y", 0.50)) * height
+        cx, cy = _num_or(el, "x", 0.45) * width, _num_or(el, "y", 0.50) * height
         return ((cx - rx_px) / width, (cy - ry_px) / height, (cx + rx_px) / width, (cy + ry_px) / height)
     if etype == "doodle_arrow":
-        x1 = float(el.get("x1", 0.28))
-        y1 = float(el.get("y1", 0.36))
-        x2 = float(el.get("x2", 0.48))
-        y2 = float(el.get("y2", 0.46))
-        mx = (x1 + x2) / 2.0 + float(el.get("curve", -0.05))
-        my = (y1 + y2) / 2.0 + float(el.get("curve_y", -0.04))
+        x1 = _num_or(el, "x1", 0.28)
+        y1 = _num_or(el, "y1", 0.36)
+        x2 = _num_or(el, "x2", 0.48)
+        y2 = _num_or(el, "y2", 0.46)
+        mx = (x1 + x2) / 2.0 + _num_or(el, "curve", -0.05)
+        my = (y1 + y2) / 2.0 + _num_or(el, "curve_y", -0.04)
         pad = 0.012
         return (min(x1, x2, mx) - pad, min(y1, y2, my) - pad, max(x1, x2, mx) + pad, max(y1, y2, my) + pad)
     return None
@@ -203,6 +217,39 @@ def _validate_normalized_coords(el: dict, sid: str, ei: int, errors: list[dict])
     return ok
 
 
+# Numeric fields the coordinate/dimension checks above do not cover, per
+# element type. They feed compute_element_bounds() and
+# measure_headline_strip_metrics(), where a bare float() cast used to crash
+# validation outright on a string/null value (and silently coerced numeric
+# strings, which the schema's strict-number policy forbids elsewhere).
+FIXED_ANCHOR_DETAILS = {
+    "doodle_underline": "`doodle_underline` always renders from its (x, y) start point; its anchor is fixed to \"top-left\" and the renderer ignores any override.",
+    "doodle_circle": "`doodle_circle` always renders centered on (x, y); its anchor is fixed to \"center\" and the renderer ignores any override.",
+    "doodle_arrow": "`doodle_arrow` is positioned by its explicit endpoints (x1, y1) -> (x2, y2); it has no anchor and the renderer ignores any \"anchor\" value.",
+}
+
+SECONDARY_NUMERIC_FIELDS = {
+    "doodle_underline": ("stroke_width",),
+    "doodle_arrow": ("curve", "curve_y"),
+    "headline_strip": ("max_width",),
+}
+
+
+def _validate_secondary_numbers(el: dict, sid: str, ei: int, errors: list[dict]) -> bool:
+    """Reject non-numeric secondary fields as schema ERRORs (never crash)."""
+    ok = True
+    for field in SECONDARY_NUMERIC_FIELDS.get(el.get("type", ""), ()):
+        if field in el and el[field] is not None and _as_number(el[field]) is None:
+            errors.append({
+                "rule": "invalid-numeric-field",
+                "scene": sid,
+                "element": ei,
+                "detail": f"`{field}` must be a number, got {el[field]!r}.",
+            })
+            ok = False
+    return ok
+
+
 def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) -> dict:
     errors: list[dict] = []
     warnings: list[dict] = []
@@ -238,7 +285,7 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
         errors.append({"rule": "missing-scenes", "detail": "Storyboard must contain a non-empty 'scenes' array."})
         return {
             "valid": False,
-            "version": "1.0.4",
+            "version": "1.0.5",
             "safezone_profile": safezone_profile,
             "errors": errors,
             "warnings": warnings,
@@ -294,12 +341,16 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
                     "detail": f"Unsupported anchor '{el['anchor']}'. Valid: {sorted(SUPPORTED_ANCHORS)}.",
                 })
 
-            if etype == "doodle_circle" and "anchor" in el and el["anchor"] != DEFAULT_ANCHOR["doodle_circle"]:
+            # The renderer never reads "anchor" for the doodle elements —
+            # each has a fixed anchor documented in storyboard-schema.md —
+            # so an override is a schema error for all three, not just
+            # doodle_circle.
+            if etype in FIXED_ANCHOR_DETAILS and "anchor" in el and el["anchor"] != DEFAULT_ANCHOR[etype]:
                 errors.append({
                     "rule": "unsupported-anchor-override",
                     "scene": sid,
                     "element": ei,
-                    "detail": "`doodle_circle` always renders centered on (x, y); its anchor is fixed to \"center\" and the renderer ignores any override.",
+                    "detail": FIXED_ANCHOR_DETAILS[etype],
                 })
 
             enter = el.get("enter", "pop")
@@ -334,6 +385,9 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
                 errors.append({"rule": "invalid-element-window", "scene": sid, "element": ei, "detail": f"Element end ({end}s) must be > start ({start}s)."})
 
             if not _validate_normalized_coords(el, sid, ei, errors):
+                continue
+
+            if not _validate_secondary_numbers(el, sid, ei, errors):
                 continue
 
             _validate_colors(el, theme_colors, sid, ei, errors)
@@ -496,7 +550,7 @@ def validate_storyboard(storyboard: dict, storyboard_dir: Path | None = None) ->
 
     return {
         "valid": len(errors) == 0,
-        "version": "1.0.4",
+        "version": "1.0.5",
         "dimensions": f"{w}x{h}",
         "fps": fps,
         "theme": theme,
@@ -521,7 +575,14 @@ def main():
         print(f"Error: File not found: {sb_path}", file=sys.stderr)
         sys.exit(2)
 
-    sb = json.loads(sb_path.read_text(encoding="utf-8"))
+    try:
+        sb = json.loads(sb_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        print(f"Error: Could not parse storyboard JSON in {sb_path}: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(sb, dict):
+        print(f"Error: Storyboard root must be a JSON object, got {type(sb).__name__}: {sb_path}", file=sys.stderr)
+        sys.exit(2)
     report = validate_storyboard(sb, storyboard_dir=sb_path.parent)
 
     if args.json:

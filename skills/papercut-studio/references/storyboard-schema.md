@@ -1,4 +1,4 @@
-# Papercut Studio Storyboard Schema (`v1.0.4`)
+# Papercut Studio Storyboard Schema (`v1.0.5`)
 
 Every video is defined by a single JSON file. All spatial coordinates (`x`, `y`, `w`, `h`, `radius`, `rx`, `ry`, `x1`, `y1`, `x2`, `y2`) use **normalized canvas ratios (`0.0` to `1.0`) — NOT pixel values**. Values outside valid ratio ranges are rejected as schema `ERROR`s.
 

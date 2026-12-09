@@ -664,5 +664,137 @@ class TestAuditRound3Regressions(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
+class TestAuditRound5Regressions(unittest.TestCase):
+    """Round-5 external audit minors: secondary numeric fields, fixed
+    anchors for all doodles, --frame extension guard, clean JSON errors."""
+
+    # Item 2: secondary numeric fields (stroke_width, curve/curve_y,
+    # max_width) must be schema errors — never a validator crash, and
+    # never a silent float() coercion of a numeric string.
+    def test_validator_rejects_secondary_numeric_fields(self):
+        def rules_for(el):
+            sb = {"width": 1080, "height": 1920, "fps": 12,
+                  "scenes": [{"id": "s1", "duration": 2.0, "elements": [el]}]}
+            report = validator.validate_storyboard(sb)
+            return {e["rule"] for e in report["errors"]}, report["valid"]
+
+        underline = {"type": "doodle_underline", "x": 0.14, "y": 0.40, "w": 0.55}
+        for bad in ("6", "abc", True):
+            rules, valid = rules_for(dict(underline, stroke_width=bad))
+            self.assertFalse(valid, f"stroke_width={bad!r}")
+            self.assertIn("invalid-numeric-field", rules)
+        rules, valid = rules_for(dict(underline, stroke_width=8))
+        self.assertTrue(valid)
+        # Explicit null means "use the default", as elsewhere in the
+        # schema (end, bg_override) — it must not crash and is not an error.
+        rules, valid = rules_for(dict(underline, stroke_width=None))
+        self.assertTrue(valid)
+
+        arrow = {"type": "doodle_arrow", "x1": 0.28, "y1": 0.36, "x2": 0.48, "y2": 0.46}
+        for field in ("curve", "curve_y"):
+            rules, valid = rules_for(dict(arrow, **{field: "x"}))
+            self.assertFalse(valid, f"{field}='x'")
+            self.assertIn("invalid-numeric-field", rules)
+            rules, valid = rules_for(dict(arrow, **{field: None}))
+            self.assertTrue(valid, f"{field}=None")
+        rules, valid = rules_for(dict(arrow, curve=-0.03, curve_y=0.02))
+        self.assertTrue(valid)
+
+        headline = {"type": "headline_strip", "x": 0.44, "y": 0.25, "lines": ["HALO"]}
+        rules, valid = rules_for(dict(headline, max_width="wide"))
+        self.assertFalse(valid)
+        self.assertIn("invalid-numeric-field", rules)
+        rules, valid = rules_for(dict(headline, max_width=0.7))
+        self.assertTrue(valid)
+        rules, valid = rules_for(dict(headline, max_width=None))
+        self.assertTrue(valid)
+
+    def test_bounds_and_metrics_fall_back_instead_of_crashing(self):
+        # compute_element_bounds must not raise on mistyped secondary
+        # fields; it falls back to the documented defaults.
+        bad_underline = {"type": "doodle_underline", "x": 0.14, "y": 0.40, "w": 0.55, "stroke_width": None}
+        good_underline = {"type": "doodle_underline", "x": 0.14, "y": 0.40, "w": 0.55}
+        self.assertEqual(
+            validator.compute_element_bounds(bad_underline, 1080, 1920),
+            validator.compute_element_bounds(good_underline, 1080, 1920),
+        )
+        bad_arrow = {"type": "doodle_arrow", "x1": 0.28, "y1": 0.36, "x2": 0.48, "y2": 0.46, "curve": "x", "curve_y": None}
+        good_arrow = {"type": "doodle_arrow", "x1": 0.28, "y1": 0.36, "x2": 0.48, "y2": 0.46}
+        self.assertEqual(
+            validator.compute_element_bounds(bad_arrow, 1080, 1920),
+            validator.compute_element_bounds(good_arrow, 1080, 1920),
+        )
+        # The engine metrics path (used by the renderer, incl. with
+        # --skip-validate) falls back the same way.
+        bad_headline = {"type": "headline_strip", "lines": ["HALO"], "max_width": "wide", "font_size": None}
+        good_headline = {"type": "headline_strip", "lines": ["HALO"]}
+        m_bad = engine.measure_headline_strip_metrics(bad_headline, 1080, 1920)
+        m_good = engine.measure_headline_strip_metrics(good_headline, 1080, 1920)
+        self.assertEqual(m_bad["max_width_ratio"], m_good["max_width_ratio"])
+        self.assertEqual(m_bad["font_size_px"], m_good["font_size_px"])
+
+    # Item 3: doodle_underline and doodle_arrow anchors are fixed too —
+    # bounds ignore any override and a non-default override is an error.
+    def test_doodle_underline_and_arrow_anchor_fixed(self):
+        underline = {"type": "doodle_underline", "x": 0.14, "y": 0.40, "w": 0.55}
+        arrow = {"type": "doodle_arrow", "x1": 0.28, "y1": 0.36, "x2": 0.48, "y2": 0.46}
+        for base in (underline, arrow):
+            plain = validator.compute_element_bounds(base, 1080, 1920)
+            overridden = validator.compute_element_bounds(dict(base, anchor="center"), 1080, 1920)
+            self.assertEqual(plain, overridden)
+
+            sb = {"width": 1080, "height": 1920, "fps": 12,
+                  "scenes": [{"id": "s1", "duration": 2.0, "elements": [dict(base, anchor="center")]}]}
+            report = validator.validate_storyboard(sb)
+            self.assertFalse(report["valid"])
+            self.assertIn("unsupported-anchor-override", {e["rule"] for e in report["errors"]})
+
+            sb_ok = {"width": 1080, "height": 1920, "fps": 12,
+                     "scenes": [{"id": "s1", "duration": 2.0, "elements": [dict(base, anchor="top-left")]}]}
+            self.assertTrue(validator.validate_storyboard(sb_ok)["valid"])
+
+    # Item 4: --frame must not bypass the output-extension guard.
+    def test_render_cli_frame_rejects_non_image_extension(self):
+        sb = {
+            "width": 270, "height": 480, "fps": 12, "theme": "kraft-zine",
+            "scenes": [{"id": "s1", "duration": 0.5, "elements": [
+                {"type": "headline_strip", "x": 0.44, "y": 0.42, "lines": ["HALO"], "font_size": 0.05},
+            ]}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            sb_path = Path(td) / "sb.json"
+            sb_path.write_text(json.dumps(sb), encoding="utf-8")
+            for out_name in ("poster.webm", "movie.mp4"):
+                out = Path(td) / out_name
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPTS_DIR / "render_papercut.py"), str(sb_path),
+                     "-o", str(out), "--frame", "0.1"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, 2, out_name)
+                self.assertIn("Error:", proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertFalse(out.exists())
+
+    # Item 5: malformed storyboard JSON (and a non-object root) must fail
+    # cleanly with Error + exit 2 in both CLIs, like the SRT path.
+    def test_clis_reject_malformed_storyboard_json_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.json"
+            bad.write_text("{not valid json", encoding="utf-8")
+            non_dict = Path(td) / "list.json"
+            non_dict.write_text("[1, 2, 3]", encoding="utf-8")
+            out = Path(td) / "out.png"
+            for target in (bad, non_dict):
+                for cmd in (
+                    [sys.executable, str(SCRIPTS_DIR / "validate_storyboard.py"), str(target)],
+                    [sys.executable, str(SCRIPTS_DIR / "render_papercut.py"), str(target), "-o", str(out)],
+                ):
+                    proc = subprocess.run(cmd, capture_output=True, text=True)
+                    self.assertEqual(proc.returncode, 2, cmd)
+                    self.assertIn("Error:", proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

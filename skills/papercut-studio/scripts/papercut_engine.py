@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-papercut_engine.py (v1.0.4): Procedural stop-motion paper collage & risograph
+papercut_engine.py (v1.0.5): Procedural stop-motion paper collage & risograph
 rendering engine built purely on Python 3.10+ and Pillow (zero browser/Node.js).
 
 Performance architecture:
@@ -277,6 +277,19 @@ def resolve_anchor_center(
     return (x_px, y_px)
 
 
+def _num_field(el: dict[str, Any], field: str, default: float) -> float:
+    """Numeric element field with fallback to its schema default.
+
+    Rendering must never crash on a mistyped value (e.g. when validation
+    was skipped with --skip-validate); the validator reports the schema
+    error, the engine falls back so a render can still be produced.
+    """
+    try:
+        return float(el.get(field, default))
+    except (TypeError, ValueError):
+        return default
+
+
 def _photo_aspect(el: dict[str, Any]) -> float:
     """Photo height/width ratio for a polaroid; non-positive or non-numeric
     values fall back to the default instead of producing a negative box."""
@@ -315,11 +328,11 @@ def measure_headline_strip_metrics(el: dict[str, Any], width: int, height: int) 
             "font_size_px": 0, "base_font_size_px": 0, "auto_scaled": False,
         }
 
-    base_font_size = max(12, int(round(float(el.get("font_size", 0.048)) * height)))
+    base_font_size = max(12, int(round(_num_field(el, "font_size", 0.048) * height)))
     font_style = el.get("font_style", "sans_bold")
     font_path = el.get("font_path")
     auto_fit = bool(el.get("auto_fit", True))
-    max_w_ratio = float(el.get("max_width", 0.78 if height > width else 0.86))
+    max_w_ratio = _num_field(el, "max_width", 0.78 if height > width else 0.86)
     max_strip_w = width * max_w_ratio
 
     dummy = ImageDraw.Draw(Image.new("RGBA", (16, 16)))
